@@ -184,21 +184,23 @@ bool InversePowerEngine::init(const vise_host_api_v1* host, const std::string& p
         lock_controls_atomic_.store(cfg_.lock_controls, std::memory_order_relaxed);
         mini_hud_atomic_.store(cfg_.mini_hud, std::memory_order_relaxed);
         debug_log_atomic_.store(cfg_.debug_log_telemetry, std::memory_order_relaxed);
+        pad_bind_atomic_.store(cfg_.pad_menu_bind.mask, std::memory_order_relaxed);
         cfg_gen_.fetch_add(1, std::memory_order_release);
     }
 
     if (loaded) {
         std::lock_guard<std::mutex> lk(mtx_);
-        char buf[180];
+        char buf[220];
         std::snprintf(buf, sizeof(buf),
-            "Loaded VIInversePower.ini (profile=%s, menu=%s, toggle=%s, reload=%s)",
+            "Loaded VIInversePower.ini (profile=%s, menu=%s, pad=%s, toggle=%s, reload=%s)",
             profile_name(cfg_.active_profile),
             format_hotkey(cfg_.menu_key).c_str(),
+            format_pad_binding(cfg_.pad_menu_bind).c_str(),
             format_hotkey(cfg_.toggle_key).c_str(),
             format_hotkey(cfg_.reload_key).c_str());
         log(VISE_LOG_INFO, buf);
     } else {
-        log(VISE_LOG_INFO, "Created default VIInversePower.ini (v2.3.0)");
+        log(VISE_LOG_INFO, "Created default VIInversePower.ini (v2.4.0)");
     }
 
     resolve_natives();
@@ -404,6 +406,7 @@ void InversePowerEngine::reload_config(bool notify) {
         lock_controls_atomic_.store(cfg_.lock_controls, std::memory_order_relaxed);
         mini_hud_atomic_.store(cfg_.mini_hud, std::memory_order_relaxed);
         debug_log_atomic_.store(cfg_.debug_log_telemetry, std::memory_order_relaxed);
+        pad_bind_atomic_.store(cfg_.pad_menu_bind.mask, std::memory_order_relaxed);
         cfg_gen_.fetch_add(1, std::memory_order_release);
 
         t = resolve_active_tuning_locked();
@@ -653,6 +656,28 @@ void InversePowerEngine::set_reload_key(HotkeyBinding b) {
     push_toast("Reload Hotkey: " + format_hotkey(b), 2.4);
 }
 
+void InversePowerEngine::set_pad_menu_bind(PadBinding b) {
+    {
+        std::lock_guard<std::mutex> lk(mtx_);
+        cfg_.pad_menu_bind = b;
+        pad_bind_atomic_.store(b.mask, std::memory_order_relaxed);
+    }
+    save_config_to_ini(false);
+    push_toast("Controller Bind: " + format_pad_binding(b), 2.4);
+}
+
+void InversePowerEngine::cycle_pad_menu_bind(int dir) {
+    PadBinding next{};
+    {
+        std::lock_guard<std::mutex> lk(mtx_);
+        next = cycle_pad_preset(cfg_.pad_menu_bind, dir);
+        cfg_.pad_menu_bind = next;
+        pad_bind_atomic_.store(next.mask, std::memory_order_relaxed);
+    }
+    save_config_to_ini(false);
+    push_toast("Controller Bind: " + format_pad_binding(next), 2.0);
+}
+
 HotkeyBinding InversePowerEngine::menu_key() const {
     std::lock_guard<std::mutex> lk(mtx_);
     return cfg_.menu_key;
@@ -664,6 +689,10 @@ HotkeyBinding InversePowerEngine::toggle_key() const {
 HotkeyBinding InversePowerEngine::reload_key() const {
     std::lock_guard<std::mutex> lk(mtx_);
     return cfg_.reload_key;
+}
+PadBinding InversePowerEngine::pad_menu_bind() const {
+    std::lock_guard<std::mutex> lk(mtx_);
+    return cfg_.pad_menu_bind;
 }
 
 UiTelemetrySnapshot InversePowerEngine::snapshot_for_ui() const {
@@ -680,6 +709,7 @@ UiTelemetrySnapshot InversePowerEngine::snapshot_for_ui() const {
     s.menu_key            = cfg_.menu_key;
     s.toggle_key          = cfg_.toggle_key;
     s.reload_key          = cfg_.reload_key;
+    s.pad_menu_bind       = cfg_.pad_menu_bind;
 
     s.in_vehicle          = active_veh_.valid();
     s.model_hash          = static_cast<uint32_t>(active_veh_model_ & 0xFFFFFFFFull);

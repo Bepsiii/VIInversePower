@@ -486,13 +486,106 @@ std::string format_hotkey(HotkeyBinding b) {
     return s;
 }
 
+std::string format_pad_binding(PadBinding b) {
+    if (b.mask == 0) return "Disabled";
+    struct Entry { uint16_t bit; const char* name; };
+    static constexpr Entry kOrder[] = {
+        { PAD_LB,    "LB"    },
+        { PAD_RB,    "RB"    },
+        { PAD_BACK,  "Back"  },
+        { PAD_START, "Start" },
+        { PAD_L3,    "L3"    },
+        { PAD_R3,    "R3"    },
+        { PAD_UP,    "Up"    },
+        { PAD_DOWN,  "Down"  },
+        { PAD_LEFT,  "Left"  },
+        { PAD_RIGHT, "Right" },
+        { PAD_A,     "A"     },
+        { PAD_B,     "B"     },
+        { PAD_X,     "X"     },
+        { PAD_Y,     "Y"     },
+    };
+    std::string out;
+    for (const auto& e : kOrder) {
+        if (b.mask & e.bit) {
+            if (!out.empty()) out += "+";
+            out += e.name;
+        }
+    }
+    return out.empty() ? "Disabled" : out;
+}
+
+PadBinding parse_pad_binding(const std::string& raw, PadBinding fallback) noexcept {
+    std::string cleaned = to_lower(trim(raw));
+    if (cleaned.empty()) return fallback;
+    if (cleaned == "none" || cleaned == "off" || cleaned == "disabled" || cleaned == "0") {
+        return PadBinding{ 0 };
+    }
+
+    uint16_t mask = 0;
+    size_t pos = 0;
+    while (pos <= cleaned.size()) {
+        size_t plus = cleaned.find('+', pos);
+        std::string tok = trim(plus == std::string::npos ? cleaned.substr(pos) : cleaned.substr(pos, plus - pos));
+        if      (tok == "lb" || tok == "l1")                                    mask |= PAD_LB;
+        else if (tok == "rb" || tok == "r1")                                    mask |= PAD_RB;
+        else if (tok == "back" || tok == "view" || tok == "select" || tok == "share" || tok == "create") mask |= PAD_BACK;
+        else if (tok == "start" || tok == "menu" || tok == "options")           mask |= PAD_START;
+        else if (tok == "l3" || tok == "ls")                                    mask |= PAD_L3;
+        else if (tok == "r3" || tok == "rs")                                    mask |= PAD_R3;
+        else if (tok == "up" || tok == "dpadup" || tok == "dpad_up")            mask |= PAD_UP;
+        else if (tok == "down" || tok == "dpaddown" || tok == "dpad_down")      mask |= PAD_DOWN;
+        else if (tok == "left" || tok == "dpadleft" || tok == "dpad_left")      mask |= PAD_LEFT;
+        else if (tok == "right" || tok == "dpadright" || tok == "dpad_right")   mask |= PAD_RIGHT;
+        else if (tok == "a" || tok == "cross")                                  mask |= PAD_A;
+        else if (tok == "b" || tok == "circle")                                 mask |= PAD_B;
+        else if (tok == "x" || tok == "square")                                 mask |= PAD_X;
+        else if (tok == "y" || tok == "triangle")                               mask |= PAD_Y;
+        else if (!tok.empty()) {
+            char* endp = nullptr;
+            unsigned long num = std::strtoul(tok.c_str(), &endp, 0);
+            if (endp && *endp == '\0' && num > 0 && num <= 0xFFFFul) {
+                mask |= static_cast<uint16_t>(num & 0xF3FFu);
+            }
+        }
+        if (plus == std::string::npos) break;
+        pos = plus + 1;
+    }
+    return mask != 0 ? PadBinding{ mask } : fallback;
+}
+
+PadBinding cycle_pad_preset(PadBinding cur, int dir) noexcept {
+    static constexpr uint16_t kPresets[] = {
+        static_cast<uint16_t>(PAD_RB | PAD_DOWN),   // RB+Down (default)
+        static_cast<uint16_t>(PAD_RB | PAD_UP),     // RB+Up
+        static_cast<uint16_t>(PAD_RB | PAD_LEFT),   // RB+Left
+        static_cast<uint16_t>(PAD_RB | PAD_RIGHT),  // RB+Right
+        static_cast<uint16_t>(PAD_LB | PAD_DOWN),   // LB+Down
+        static_cast<uint16_t>(PAD_LB | PAD_UP),     // LB+Up
+        static_cast<uint16_t>(PAD_LB | PAD_LEFT),   // LB+Left
+        static_cast<uint16_t>(PAD_LB | PAD_RIGHT),  // LB+Right
+        static_cast<uint16_t>(PAD_LB | PAD_RB),     // LB+RB
+        static_cast<uint16_t>(PAD_L3 | PAD_R3),     // L3+R3
+        static_cast<uint16_t>(PAD_BACK | PAD_DOWN), // Back+Down
+        0u                                          // Disabled
+    };
+    constexpr int n = static_cast<int>(sizeof(kPresets) / sizeof(kPresets[0]));
+    int idx = -1;
+    for (int i = 0; i < n; ++i) {
+        if (kPresets[i] == cur.mask) { idx = i; break; }
+    }
+    if (idx < 0) idx = (dir >= 0) ? 0 : (n - 1);
+    else idx = (idx + (dir >= 0 ? 1 : -1) + n) % n;
+    return PadBinding{ kPresets[idx] };
+}
+
 bool write_config_ini(const std::string& path, const Config& c) {
     std::ofstream out(path, std::ios::trunc);
     if (!out.is_open()) return false;
 
     const DriftTuning& t = c.custom_tuning;
 
-    out << "# VIInversePower v2.3.0 by Bepsi (GTA VI / VISE)\n";
+    out << "# VIInversePower v2.4.0 by Bepsi (GTA VI / VISE)\n";
     out << "# Independent GTA VI mod inspired by InversePower.\n";
     out << "# Not affiliated with or endorsed by ikt or the original InversePower team.\n";
     out << "#\n";
@@ -510,6 +603,7 @@ bool write_config_ini(const std::string& path, const Config& c) {
     out << "menu_key = " << format_hotkey(c.menu_key) << "\n";
     out << "toggle_key = " << format_hotkey(c.toggle_key) << "\n";
     out << "reload_key = " << format_hotkey(c.reload_key) << "\n";
+    out << "pad_menu_bind = " << format_pad_binding(c.pad_menu_bind) << "\n";
     out << "lock_controls = " << (c.lock_controls ? "true" : "false") << "\n";
     out << "mini_hud = " << (c.mini_hud ? "true" : "false") << "\n";
     out << "show_hints = " << (c.show_hints ? "true" : "false") << "\n";
@@ -667,6 +761,7 @@ bool load_config_ini(const std::string& path, Config& out_cfg) {
                                              cfg.menu_key            = parse_hotkey_string(v, cfg.menu_key);
         else if (k == "toggle_key")          cfg.toggle_key          = parse_hotkey_string(v, cfg.toggle_key);
         else if (k == "reload_key")          cfg.reload_key          = parse_hotkey_string(v, cfg.reload_key);
+        else if (k == "pad_menu_bind")       cfg.pad_menu_bind       = parse_pad_binding(v, cfg.pad_menu_bind);
         else if (k == "lock_controls")       cfg.lock_controls       = parse_bool(v, cfg.lock_controls);
         else if (k == "mini_hud")            cfg.mini_hud            = parse_bool(v, cfg.mini_hud);
         else if (k == "show_hints")          cfg.show_hints          = parse_bool(v, cfg.show_hints);

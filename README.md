@@ -8,7 +8,7 @@ Dynamic drift torque compensation, progressive grip modulation, spinout stabilit
 
 ## Controls
 
-All three keyboard hotkeys can be rebound live to **any key or modifier combo** inside the **`SETTINGS`** tab (`Enter` → press any key/combo, `Esc` cancels):
+All keyboard hotkeys **and the controller open/close bind** can be rebound live inside the **`SETTINGS`** tab (`Enter`/`A` → press any key or controller combo, `Left`/`Right` to cycle controller presets, `Esc` cancels):
 
 | Default Input | Action |
 |---|---|
@@ -18,13 +18,13 @@ All three keyboard hotkeys can be rebound live to **any key or modifier combo** 
 
 ---
 
-## Features (v2.3.0)
+## Features (v2.4.0)
 
 - **Overhauled Carbon Black UI (Mild Transparency + White Text + 8 Accent Colours):**
   - Sleek compact `460px` smoked carbon glass (`85%` opacity) with crisp white text, refined Regular/Semibold typography, and **8 live-switchable accent colours** (`Electric Cyan`, `Vice Magenta`, `Sunset Amber`, `Ice White`, `Emerald Mint`, `Crimson Red`, `Cobalt Blue`, `Royal Violet`) saved to `VIInversePower.ini`.
   - **5 Clean Tabs:** `PROFILES`, `TORQUE`, `GRIP`, `TELEMETRY`, and `SETTINGS`.
   - **Toast-Only Popups:** Clean top-center Carbon Black status popups (toggle ON/OFF, profile switches, INI reload, and entering a car with a saved drift override) instead of GTA VI's bulky native hint banner.
-  - **Live Press-Any-Key Hotkey Rebinding:** Rebind Menu, Quick Toggle, and Reload hotkeys directly in-game without editing INI files.
+  - **Live Keyboard & Controller Rebinding:** Rebind Menu, Quick Toggle, Reload hotkeys, and **Controller Menu Bind** (12 built-in combos, live press-any-button/combo capture on Xbox XInput & PlayStation/Switch SDL3, or `Disabled`) directly in-game without editing INI files.
   - **Frame-Generation Safe & Multi-Plugin Safe:** External Direct2D + DirectWrite overlay with cached brushes, lock-free `WH_KEYBOARD_LL` keyboard input, and zero DX12 `Present` / `register_hud` hooks.
   - Optional **Mini Drift HUD** (`SETTINGS` tab) shows a sleek bottom-center drift pill only while actively sliding.
 - **6 Drift Modes + Per-Car Saving:**

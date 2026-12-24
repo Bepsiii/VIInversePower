@@ -37,10 +37,11 @@ private:
     };
 
     enum class CaptureTarget : uint8_t {
-        None   = 0,
-        Menu   = 1,
-        Toggle = 2,
-        Reload = 3
+        None    = 0,
+        Menu    = 1,
+        Toggle  = 2,
+        Reload  = 3,
+        PadMenu = 4
     };
 
     void handle_action_up();
@@ -60,8 +61,10 @@ private:
     bool              open_           = false;
     std::atomic<bool> open_atomic_{ false };
     Tab               tab_            = Tab::Profiles;
-    int               selected_row_   = 0;
-    CaptureTarget     capture_target_ = CaptureTarget::None;
+    int               selected_row_      = 0;
+    CaptureTarget     capture_target_    = CaptureTarget::None;
+    bool              pad_capture_armed_ = false;
+    uint16_t          pad_capture_peak_  = 0;
 
     bool   held_left_    = false;
     bool   held_right_   = false;

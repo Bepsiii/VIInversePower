@@ -50,9 +50,10 @@ struct UiTelemetrySnapshot {
     bool          mini_hud              = false;
     bool          show_hints            = true;
     bool          debug_log_telemetry   = false;
-    HotkeyBinding menu_key              = { 0x78, MOD_CTRL };
-    HotkeyBinding toggle_key            = { 0x78, MOD_CTRL | MOD_SHIFT };
-    HotkeyBinding reload_key            = { 0x78, MOD_CTRL | MOD_ALT };
+    HotkeyBinding menu_key              = { 0xDD, MOD_CTRL };
+    HotkeyBinding toggle_key            = { 0xDD, MOD_CTRL | MOD_SHIFT };
+    HotkeyBinding reload_key            = { 0xDD, MOD_CTRL | MOD_ALT };
+    PadBinding    pad_menu_bind         = { static_cast<uint16_t>(PAD_RB | PAD_DOWN) };
 
     bool          in_vehicle            = false;
     uint32_t      model_hash            = 0;
@@ -111,6 +112,8 @@ public:
     void set_menu_key(HotkeyBinding b);
     void set_toggle_key(HotkeyBinding b);
     void set_reload_key(HotkeyBinding b);
+    void set_pad_menu_bind(PadBinding b);
+    void cycle_pad_menu_bind(int dir);
     void push_toast(const std::string& text, double duration_s = 2.4);
 
     // Lock-free fast-path readers for UI, overlay & tick threads
@@ -118,9 +121,11 @@ public:
     bool          has_active_mini_hud() const noexcept { return mini_hud_visible_.load(std::memory_order_relaxed); }
     bool          lock_controls() const noexcept       { return lock_controls_atomic_.load(std::memory_order_relaxed); }
     void          set_ui_open_hint(bool open) noexcept { ui_open_atomic_.store(open, std::memory_order_relaxed); }
+    uint16_t      pad_menu_bind_mask() const noexcept  { return pad_bind_atomic_.load(std::memory_order_relaxed); }
     HotkeyBinding menu_key() const;
     HotkeyBinding toggle_key() const;
     HotkeyBinding reload_key() const;
+    PadBinding    pad_menu_bind() const;
 
     UiTelemetrySnapshot snapshot_for_ui() const;
 
@@ -176,6 +181,7 @@ private:
     std::atomic<bool>     controls_locked_{ false };
     std::atomic<bool>     toast_active_{ false };
     std::atomic<bool>     pending_hint_atomic_{ false };
+    std::atomic<uint16_t> pad_bind_atomic_{ static_cast<uint16_t>(PAD_RB | PAD_DOWN) };
 
     // Script-tick local cached tuning (refreshed only when cfg_gen_ or vehicle changes)
     uint32_t     tick_cached_gen_     = 0;

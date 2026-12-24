@@ -48,6 +48,29 @@ struct HotkeyBinding {
     bool valid() const noexcept { return vk != 0; }
 };
 
+enum PadBit : uint16_t {
+    PAD_UP    = 0x0001u,
+    PAD_DOWN  = 0x0002u,
+    PAD_LEFT  = 0x0004u,
+    PAD_RIGHT = 0x0008u,
+    PAD_START = 0x0010u,
+    PAD_BACK  = 0x0020u,
+    PAD_L3    = 0x0040u,
+    PAD_R3    = 0x0080u,
+    PAD_LB    = 0x0100u,
+    PAD_RB    = 0x0200u,
+    PAD_A     = 0x1000u,
+    PAD_B     = 0x2000u,
+    PAD_X     = 0x4000u,
+    PAD_Y     = 0x8000u,
+};
+
+struct PadBinding {
+    uint16_t mask = static_cast<uint16_t>(PAD_RB | PAD_DOWN); // Default: RB + Down (R1 + D-Pad Down)
+
+    bool enabled() const noexcept { return mask != 0; }
+};
+
 struct DriftTuning {
     float min_angle_deg            = 4.0f;
     float max_angle_deg            = 55.0f;
@@ -100,10 +123,11 @@ struct Config {
     DriftProfile  active_profile      = DriftProfile::Balanced;
     AccentColor   accent_color        = AccentColor::Cyan;
 
-    // Default bracket Ctrl hotkeys (all live-rebindable in-menu to any key/combo!)
+    // Default bracket Ctrl hotkeys & controller bind (all live-rebindable in-menu!)
     HotkeyBinding menu_key            = { 0xDD, MOD_CTRL };             // Ctrl + ] (open / close menu)
     HotkeyBinding toggle_key          = { 0xDD, MOD_CTRL | MOD_SHIFT }; // Ctrl + Shift + ] (quick toggle ON/OFF)
     HotkeyBinding reload_key          = { 0xDD, MOD_CTRL | MOD_ALT };   // Ctrl + Alt + ] (hot-reload INI)
+    PadBinding    pad_menu_bind       = { static_cast<uint16_t>(PAD_RB | PAD_DOWN) }; // RB + Down (R1 + D-Pad Down)
 
     bool          lock_controls       = true;
     bool          mini_hud            = false;
@@ -126,6 +150,9 @@ void          clamp_tuning_bounds(DriftTuning& t) noexcept;
 
 HotkeyBinding parse_hotkey_string(const std::string& s, HotkeyBinding fallback) noexcept;
 std::string   format_hotkey(HotkeyBinding b);
+PadBinding    parse_pad_binding(const std::string& s, PadBinding fallback) noexcept;
+std::string   format_pad_binding(PadBinding b);
+PadBinding    cycle_pad_preset(PadBinding cur, int dir) noexcept;
 
 bool load_config_ini(const std::string& path, Config& out_cfg);
 bool write_config_ini(const std::string& path, const Config& cfg);

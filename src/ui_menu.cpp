@@ -30,15 +30,20 @@ struct RawXInputState {
 };
 using FnXInputGetState = uint32_t (WINAPI*)(uint32_t dwUserIndex, RawXInputState* pState);
 
-constexpr uint16_t kPadUp    = 0x0001;
-constexpr uint16_t kPadDown  = 0x0002;
-constexpr uint16_t kPadLeft  = 0x0004;
-constexpr uint16_t kPadRight = 0x0008;
-constexpr uint16_t kPadLB    = 0x0100;
-constexpr uint16_t kPadRB    = 0x0200;
-constexpr uint16_t kPadA     = 0x1000;
-constexpr uint16_t kPadB     = 0x2000;
-constexpr uint16_t kPadX     = 0x4000;
+constexpr uint16_t kPadUp    = PAD_UP;
+constexpr uint16_t kPadDown  = PAD_DOWN;
+constexpr uint16_t kPadLeft  = PAD_LEFT;
+constexpr uint16_t kPadRight = PAD_RIGHT;
+constexpr uint16_t kPadStart = PAD_START;
+constexpr uint16_t kPadBack  = PAD_BACK;
+constexpr uint16_t kPadL3    = PAD_L3;
+constexpr uint16_t kPadR3    = PAD_R3;
+constexpr uint16_t kPadLB    = PAD_LB;
+constexpr uint16_t kPadRB    = PAD_RB;
+constexpr uint16_t kPadA     = PAD_A;
+constexpr uint16_t kPadB     = PAD_B;
+constexpr uint16_t kPadX     = PAD_X;
+constexpr uint16_t kPadY     = PAD_Y;
 
 static inline vise_str_view_t sv(const char* s) {
     return vise_str_view_t{ s, s ? std::strlen(s) : 0 };
@@ -192,18 +197,20 @@ static void build_rows(int tab_idx, const UiTelemetrySnapshot& snap, int capture
     } else if (tab_idx == 4) { // SETTINGS
         char acc_val[48];
         std::snprintf(acc_val, sizeof(acc_val), "< %s >", accent_info(snap.accent_color).name);
-        std::string mk = (capture_id == 1) ? "PRESS ANY KEY..." : format_hotkey(snap.menu_key);
-        std::string tk = (capture_id == 2) ? "PRESS ANY KEY..." : format_hotkey(snap.toggle_key);
-        std::string rk = (capture_id == 3) ? "PRESS ANY KEY..." : format_hotkey(snap.reload_key);
+        std::string mk = (capture_id == 1) ? "PRESS ANY KEY..."   : format_hotkey(snap.menu_key);
+        std::string tk = (capture_id == 2) ? "PRESS ANY KEY..."   : format_hotkey(snap.toggle_key);
+        std::string rk = (capture_id == 3) ? "PRESS ANY KEY..."   : format_hotkey(snap.reload_key);
+        std::string pb = (capture_id == 4) ? "PRESS PAD COMBO..." : format_pad_binding(snap.pad_menu_bind);
 
         rows.push_back(make_row(RowDef::Kind::Cycle,  "UI Accent Colour", "Left/Right or Enter to change accent colour (auto-saved)", 0, 0, 7, 0, acc_val, false));
-        rows.push_back(make_row(RowDef::Kind::Hotkey, "Menu Open / Close Hotkey", "Press Enter then press ANY key or Ctrl/Shift/Alt combo (Esc cancels)", 0, 0, 0, 0, mk.c_str(), false, capture_id == 1));
-        rows.push_back(make_row(RowDef::Kind::Hotkey, "Quick Toggle ON / OFF Hotkey", "Press Enter then press ANY key or modifier combo (Esc cancels)", 0, 0, 0, 0, tk.c_str(), false, capture_id == 2));
-        rows.push_back(make_row(RowDef::Kind::Hotkey, "Reload INI Hotkey", "Press Enter then press ANY key or modifier combo (Esc cancels)", 0, 0, 0, 0, rk.c_str(), false, capture_id == 3));
+        rows.push_back(make_row(RowDef::Kind::Hotkey, "Keyboard Menu Hotkey", "Enter then press ANY key or Ctrl/Shift/Alt combo (Esc cancels)", 0, 0, 0, 0, mk.c_str(), false, capture_id == 1));
+        rows.push_back(make_row(RowDef::Kind::Hotkey, "Quick Toggle ON / OFF Hotkey", "Enter then press ANY key or modifier combo (Esc cancels)", 0, 0, 0, 0, tk.c_str(), false, capture_id == 2));
+        rows.push_back(make_row(RowDef::Kind::Hotkey, "Reload INI Hotkey", "Enter then press ANY key or modifier combo (Esc cancels)", 0, 0, 0, 0, rk.c_str(), false, capture_id == 3));
+        rows.push_back(make_row(RowDef::Kind::Hotkey, "Controller Menu Bind", "Left/Right to cycle presets, or Enter/A to press any pad combo (Esc cancels)", 0, 0, 0, 0, pb.c_str(), false, capture_id == 4));
         rows.push_back(make_row(RowDef::Kind::Toggle, "Mini Drift HUD (While Sliding)", "Show compact bottom-center angle/torque pill only while sliding", 0, 0, 1, 0, snap.mini_hud ? "ON" : "OFF", snap.mini_hud));
         rows.push_back(make_row(RowDef::Kind::Toggle, "Lock Controls While Open", "Block driving/menus while open (keeps camera orbit 100% free)", 0, 0, 1, 1, snap.lock_controls ? "ON" : "OFF", snap.lock_controls));
         rows.push_back(make_row(RowDef::Kind::Toggle, "Debug Telemetry in vise.log", "Log live angle, yaw, torque & friction every 0.5s while drifting", 0, 0, 1, 0, snap.debug_log_telemetry ? "ON" : "OFF", snap.debug_log_telemetry));
-        rows.push_back(make_row(RowDef::Kind::Action, "Reset Hotkeys to Defaults", "Restore Ctrl+] (Menu), Ctrl+Shift+] (Toggle), Ctrl+Alt+] (Reload)", 0, 0, 0, 0, "RESET", false));
+        rows.push_back(make_row(RowDef::Kind::Action, "Reset All Binds to Defaults", "Restore Ctrl+], Ctrl+Shift+], Ctrl+Alt+] & RB+Down controller bind", 0, 0, 0, 0, "RESET", false));
         rows.push_back(make_row(RowDef::Kind::Action, "Reload VIInversePower.ini", "Reload all settings & vehicle overrides from disk", 0, 0, 0, 0, "RELOAD", false));
     }
 }
@@ -242,7 +249,9 @@ void UiMenu::shutdown() {
 void UiMenu::toggle_menu() {
     std::lock_guard<std::mutex> lk(mtx_);
     open_ = !open_;
-    capture_target_ = CaptureTarget::None;
+    capture_target_    = CaptureTarget::None;
+    pad_capture_armed_ = false;
+    pad_capture_peak_  = 0;
     open_atomic_.store(open_, std::memory_order_relaxed);
     engine_.set_ui_open_hint(open_);
     if (!open_) {
@@ -256,7 +265,7 @@ int UiMenu::current_tab_item_count() const {
         case Tab::Torque:   return 10;
         case Tab::Grip:     return 12;
         case Tab::LiveInfo: return 0;
-        case Tab::Settings: return 9;
+        case Tab::Settings: return 10;
         default:            return 0;
     }
 }
@@ -274,7 +283,9 @@ void UiMenu::handle_action_down() {
 }
 
 void UiMenu::handle_tab_delta(int delta) {
-    capture_target_ = CaptureTarget::None;
+    capture_target_    = CaptureTarget::None;
+    pad_capture_armed_ = false;
+    pad_capture_peak_  = 0;
     int t = (static_cast<int>(tab_) + delta + static_cast<int>(Tab::Count)) % static_cast<int>(Tab::Count);
     tab_ = static_cast<Tab>(t);
     int n = current_tab_item_count();
@@ -302,13 +313,15 @@ void UiMenu::handle_action_adjust(int dir, bool fine, bool coarse) {
         if (row == 0) {
             engine_.cycle_accent_color(dir);
         } else if (row == 4) {
+            engine_.cycle_pad_menu_bind(dir);
+        } else if (row == 5) {
             auto snap = engine_.snapshot_for_ui();
             engine_.set_mini_hud(!snap.mini_hud);
             engine_.save_config_to_ini(false);
-        } else if (row == 5) {
+        } else if (row == 6) {
             engine_.set_lock_controls(!engine_.lock_controls());
             engine_.save_config_to_ini(false);
-        } else if (row == 6) {
+        } else if (row == 7) {
             auto snap = engine_.snapshot_for_ui();
             engine_.set_debug_telemetry(!snap.debug_log_telemetry);
             engine_.save_config_to_ini(false);
@@ -380,16 +393,22 @@ void UiMenu::handle_action_accept() {
             case 1: capture_target_ = CaptureTarget::Menu; break;
             case 2: capture_target_ = CaptureTarget::Toggle; break;
             case 3: capture_target_ = CaptureTarget::Reload; break;
-            case 4: case 5: case 6:
+            case 4:
+                capture_target_    = CaptureTarget::PadMenu;
+                pad_capture_armed_ = false;
+                pad_capture_peak_  = 0;
+                break;
+            case 5: case 6: case 7:
                 handle_action_adjust(+1, false, false);
                 break;
-            case 7:
+            case 8:
                 engine_.set_menu_key({ 0xDD, MOD_CTRL });
                 engine_.set_toggle_key({ 0xDD, MOD_CTRL | MOD_SHIFT });
                 engine_.set_reload_key({ 0xDD, MOD_CTRL | MOD_ALT });
-                engine_.push_toast("Reset hotkeys to Ctrl+] / Ctrl+Shift+] / Ctrl+Alt+]", 2.6);
+                engine_.set_pad_menu_bind({ static_cast<uint16_t>(PAD_RB | PAD_DOWN) });
+                engine_.push_toast("Reset binds to Ctrl+] / Shift / Alt & RB+Down", 2.6);
                 break;
-            case 8:
+            case 9:
                 engine_.reload_config(true);
                 break;
             default: break;
@@ -444,6 +463,7 @@ void UiMenu::handle_action_reset_item() {
         if (row == 1)      engine_.set_menu_key({ 0xDD, MOD_CTRL });
         else if (row == 2) engine_.set_toggle_key({ 0xDD, MOD_CTRL | MOD_SHIFT });
         else if (row == 3) engine_.set_reload_key({ 0xDD, MOD_CTRL | MOD_ALT });
+        else if (row == 4) engine_.set_pad_menu_bind({ static_cast<uint16_t>(PAD_RB | PAD_DOWN) });
     }
 }
 
@@ -457,6 +477,15 @@ void UiMenu::on_key(uint32_t vk_code, int32_t down, uint32_t modifiers) {
     {
         std::lock_guard<std::mutex> lk(mtx_);
         if (open_ && capture_target_ != CaptureTarget::None) {
+            if (capture_target_ == CaptureTarget::PadMenu) {
+                if (is_down && !is_repeat && vk_code == VK_ESCAPE) {
+                    capture_target_    = CaptureTarget::None;
+                    pad_capture_armed_ = false;
+                    pad_capture_peak_  = 0;
+                    engine_.push_toast("Controller bind capture cancelled", 1.8);
+                }
+                return;
+            }
             if (!is_down || is_repeat || is_modifier_vk(vk_code)) {
                 return;
             }
@@ -651,6 +680,11 @@ void UiMenu::pad_thread_main() {
                                 if (fn_btn(gp, 0))  cur |= kPadA;
                                 if (fn_btn(gp, 1))  cur |= kPadB;
                                 if (fn_btn(gp, 2))  cur |= kPadX;
+                                if (fn_btn(gp, 3))  cur |= kPadY;
+                                if (fn_btn(gp, 4))  cur |= kPadBack;
+                                if (fn_btn(gp, 6))  cur |= kPadStart;
+                                if (fn_btn(gp, 7))  cur |= kPadL3;
+                                if (fn_btn(gp, 8))  cur |= kPadR3;
                                 if (fn_btn(gp, 9))  cur |= kPadLB;
                                 if (fn_btn(gp, 10)) cur |= kPadRB;
                                 if (fn_btn(gp, 11)) cur |= kPadUp;
@@ -701,17 +735,44 @@ void UiMenu::process_gamepad_state(double dt_seconds, uint64_t packed) {
         return;
     }
 
-    uint16_t cur     = static_cast<uint16_t>(packed & 0xFFFFu);
-    uint16_t stick_d = static_cast<uint16_t>((packed >> 16) & 0xFFFFu);
-    bool     fine    = (packed & (1ull << 32)) != 0;
-    bool     coarse  = (packed & (1ull << 33)) != 0;
+    uint16_t cur      = static_cast<uint16_t>(packed & 0xFFFFu) & 0xF3FFu;
+    uint16_t stick_d  = static_cast<uint16_t>((packed >> 16) & 0xFFFFu);
+    bool     fine     = (packed & (1ull << 32)) != 0;
+    bool     coarse   = (packed & (1ull << 33)) != 0;
 
-    uint16_t edge = static_cast<uint16_t>(cur & ~prev_pad_btns_);
+    uint16_t prev     = prev_pad_btns_;
+    uint16_t edge     = static_cast<uint16_t>(cur & ~prev);
+    uint16_t released = static_cast<uint16_t>(prev & ~cur);
     prev_pad_btns_ = cur;
 
-    if ((cur & kPadRB) && (edge & kPadDown)) {
+    // Live controller bind capture mode (waits for clean release first, then commits peak button/combo on release!)
+    if (open_ && capture_target_ == CaptureTarget::PadMenu) {
+        if (!pad_capture_armed_) {
+            if (cur == 0) {
+                pad_capture_armed_ = true;
+            }
+            return;
+        }
+        if (cur != 0) {
+            pad_capture_peak_ |= cur;
+        }
+        if (pad_capture_peak_ != 0 && released != 0) {
+            uint16_t bound = pad_capture_peak_;
+            capture_target_    = CaptureTarget::None;
+            pad_capture_armed_ = false;
+            pad_capture_peak_  = 0;
+            prev_nav_dirs_ = static_cast<uint16_t>((cur | stick_d) & (kPadUp | kPadDown | kPadLeft | kPadRight));
+            engine_.set_pad_menu_bind(PadBinding{ bound });
+        }
+        return;
+    }
+
+    uint16_t bind_mask = engine_.pad_menu_bind_mask();
+    if (bind_mask != 0 && ((cur & bind_mask) == bind_mask) && ((edge & bind_mask) != 0)) {
         open_ = !open_;
-        capture_target_ = CaptureTarget::None;
+        capture_target_    = CaptureTarget::None;
+        pad_capture_armed_ = false;
+        pad_capture_peak_  = 0;
         open_atomic_.store(open_, std::memory_order_relaxed);
         engine_.set_ui_open_hint(open_);
         prev_nav_dirs_ = static_cast<uint16_t>((cur | stick_d) & (kPadUp | kPadDown | kPadLeft | kPadRight));
@@ -766,8 +827,10 @@ void UiMenu::tick_input(double dt_seconds) {
     uint64_t packed = pad_atomic_state_.load(std::memory_order_relaxed);
     bool is_open_now = open_atomic_.load(std::memory_order_relaxed);
 
-    bool pad_has_rb = ((packed & (1ull << 34)) != 0) && ((packed & kPadRB) != 0);
-    if (is_open_now || pad_has_rb || prev_pad_btns_ != 0) {
+    uint16_t bind_mask = engine_.pad_menu_bind_mask();
+    bool pad_hit_bind = ((packed & (1ull << 34)) != 0) && (bind_mask != 0) &&
+                        ((static_cast<uint16_t>(packed & 0xFFFFu) & bind_mask) != 0);
+    if (is_open_now || pad_hit_bind || prev_pad_btns_ != 0) {
         std::lock_guard<std::mutex> lk(mtx_);
         process_gamepad_state(dt_seconds, packed);
         is_open_now = open_;
@@ -931,7 +994,7 @@ void UiMenu::render(const vise_draw_api_v1* d) {
     if (d->draw_rect_outline) {
         d->draw_rect_outline(d->ctx, vpx, vpy, 36.0f * sc, 17.0f * sc, ac.r, ac.g, ac.b, 0.60f, 4.0f * sc, 1.0f * sc);
     }
-    draw_txt(d, vpx + 18.0f * sc, vpy + 1.5f * sc, "v2.3", 10.2f * sc, VISE_TEXT_WEIGHT_SEMIBOLD, 1.0f, 1.0f, 1.0f, 0.96f, VISE_TEXT_ALIGN_CENTER);
+    draw_txt(d, vpx + 18.0f * sc, vpy + 1.5f * sc, "v2.4", 10.2f * sc, VISE_TEXT_WEIGHT_SEMIBOLD, 1.0f, 1.0f, 1.0f, 0.96f, VISE_TEXT_ALIGN_CENTER);
     draw_txt(d, vpx + 44.0f * sc, panel_y + 13.5f * sc, "by Bepsi", 11.2f * sc, VISE_TEXT_WEIGHT_REGULAR, 0.78f, 0.82f, 0.88f, 0.92f);
 
     char badge[128];
@@ -1019,8 +1082,9 @@ void UiMenu::render(const vise_draw_api_v1* d) {
         char line1[128], line2[128];
         std::snprintf(line1, sizeof(line1), "Vehicle: 0x%08X  |  Class %d  |  Est. Top %.0f km/h",
             snap.model_hash, snap.veh_class, snap.est_top_kmh);
-        std::snprintf(line2, sizeof(line2), "Menu: %s (RB+Down)  |  Toggle: %s  |  Reload: %s",
+        std::snprintf(line2, sizeof(line2), "Menu: %s (%s)  |  Toggle: %s  |  Reload: %s",
             format_hotkey(snap.menu_key).c_str(),
+            format_pad_binding(snap.pad_menu_bind).c_str(),
             format_hotkey(snap.toggle_key).c_str(),
             format_hotkey(snap.reload_key).c_str());
         draw_txt(d, panel_x + 22.0f * sc, info_y + 8.0f * sc, line1, 10.8f * sc, VISE_TEXT_WEIGHT_SEMIBOLD, 0.94f, 0.96f, 1.0f, 0.95f);
@@ -1030,7 +1094,7 @@ void UiMenu::render(const vise_draw_api_v1* d) {
         const float cred_y = panel_y + panel_h - ftr_h - 62.0f * sc;
         d->draw_rect(d->ctx, panel_x + 12.0f * sc, cred_y, panel_w - 24.0f * sc, 54.0f * sc, 1.0f, 1.0f, 1.0f, 0.04f, 5.0f * sc);
         d->draw_rect(d->ctx, panel_x + 12.0f * sc, cred_y, 3.0f * sc, 54.0f * sc, ac.r, ac.g, ac.b, 0.96f, 1.5f * sc);
-        draw_txt(d, panel_x + 24.0f * sc, cred_y + 6.0f * sc, "VIInversePower v2.3.0  -  Created by Bepsi", 11.6f * sc, VISE_TEXT_WEIGHT_SEMIBOLD, 1.0f, 1.0f, 1.0f, 0.98f);
+        draw_txt(d, panel_x + 24.0f * sc, cred_y + 6.0f * sc, "VIInversePower v2.4.0  -  Created by Bepsi", 11.6f * sc, VISE_TEXT_WEIGHT_SEMIBOLD, 1.0f, 1.0f, 1.0f, 0.98f);
         draw_txt(d, panel_x + 24.0f * sc, cred_y + 22.5f * sc, "Independent GTA VI mod inspired by InversePower (Frame-Gen Safe).", 10.3f * sc, VISE_TEXT_WEIGHT_REGULAR, 0.78f, 0.82f, 0.88f, 0.92f);
         draw_txt(d, panel_x + 24.0f * sc, cred_y + 36.5f * sc, "Not affiliated with or endorsed by ikt or the original InversePower team.", 10.1f * sc, VISE_TEXT_WEIGHT_REGULAR, 0.78f, 0.82f, 0.88f, 0.92f);
     } else {
@@ -1139,8 +1203,11 @@ void UiMenu::render(const vise_draw_api_v1* d) {
         const float ftr_y = panel_y + panel_h - ftr_h;
         d->draw_rect(d->ctx, panel_x, ftr_y, panel_w, ftr_h, kDeepR, kDeepG, kDeepB, 0.88f, 0.0f);
         d->draw_rect(d->ctx, panel_x, ftr_y, panel_w, 1.0f * sc, 1.0f, 1.0f, 1.0f, 0.09f, 0.0f);
+        const char* footer_msg = active_desc;
+        if (cap_local == 4)      footer_msg = "Hold desired controller button or combo then release (Esc to cancel)...";
+        else if (cap_local != 0) footer_msg = "Press ANY keyboard key or modifier combo to bind (Esc to cancel)...";
         draw_txt(d, panel_x + 14.0f * sc, ftr_y + 7.0f * sc,
-            cap_local != 0 ? "Press ANY key or modifier combo to bind (Esc to cancel)..." : active_desc,
+            footer_msg,
             11.0f * sc, VISE_TEXT_WEIGHT_REGULAR, 0.94f, 0.96f, 1.0f, 0.94f);
         char hint_line[160];
         std::snprintf(hint_line, sizeof(hint_line),

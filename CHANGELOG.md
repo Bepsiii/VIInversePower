@@ -4,6 +4,14 @@ All notable changes to **VIInversePower** (by **Bepsi**) are documented in this 
 
 > Disclaimer: Independent GTA VI mod by Bepsi, inspired by InversePower. Not affiliated with or endorsed by ikt or the original InversePower team.
 
+## [2.4.0] - 2026-12-24
+
+### Added
+- **Customizable Controller Menu Bind (`SETTINGS` tab & `VIInversePower.ini`):**
+  - Rebind the controller open/close trigger live in-game — press **Left / Right** to cycle 12 built-in combos (`RB+Down`, `RB+Up`, `RB+Left`, `RB+Right`, `LB+Down`, `LB+Up`, `LB+Left`, `LB+Right`, `LB+RB`, `L3+R3`, `Back+Down`, or `Disabled`), **or press Enter / A** to hold and bind **any single button or multi-button combo** on Xbox (XInput) or PlayStation / Switch (SDL3).
+  - Auto-saved to `VIInversePower.ini` as `pad_menu_bind = RB+Down` and displayed dynamically in the `TELEMETRY` info card.
+- **Full 14-Button SDL3 Gamepad Support:** Added `Y`/`Triangle`, `Back`/`View`/`Share`, `Start`/`Options`, `L3`, and `R3` decoding to SDL3 polling alongside XInput.
+
 ## [2.3.0] - 2026-12-24
 
 ### Added
