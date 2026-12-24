@@ -2,7 +2,7 @@
 
 Dynamic drift torque compensation, progressive grip modulation, spinout stability, and a clean Carbon Black Frame-Gen-safe tuning menu for **Grand Theft Auto VI** via **VI Script Extender (VISE)**.
 
-> **Credits & Disclaimer:** Created by **Bepsi** as an independent clean-room GTA VI plugin inspired by *InversePower*. Not affiliated with, sponsored by, or endorsed by `ikt`, the original InversePower team, or Rockstar Games.
+> **Credits & Disclaimer:** Created by **Bepsi** ([GitHub](https://github.com/Bepsiii) | [LibertyCity](https://libertycity.net/user/Bepsi/)) as an independent clean-room GTA VI plugin inspired by *InversePower*. Not affiliated with, sponsored by, or endorsed by `ikt`, the original InversePower team, or Rockstar Games.
 
 ---
 
