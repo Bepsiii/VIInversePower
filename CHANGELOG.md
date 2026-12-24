@@ -1,0 +1,36 @@
+# Changelog
+
+All notable changes to **VIInversePower** (by **Bepsi**) are documented in this file.
+
+> Disclaimer: Independent GTA VI mod by Bepsi, inspired by InversePower. Not affiliated with or endorsed by ikt or the original InversePower team.
+
+## [2.3.0] - 2026-12-24
+
+### Added
+- **Overhauled Carbon Black UI:** Sleek compact `460px` smoked carbon black glass (`85%` mild transparency) with crisp white text, refined Regular/Semibold typography, and **8 live-switchable accent colours** (`Electric Cyan`, `Vice Magenta`, `Sunset Amber`, `Ice White`, `Emerald Mint`, `Crimson Red`, `Cobalt Blue`, `Royal Violet`), persisted to `VIInversePower.ini`.
+- **Dedicated `SETTINGS` Tab with Live Press-Any-Key Hotkey Rebinding:** Press `Enter` on `Menu`, `Quick Toggle`, or `Reload INI` hotkey rows and press any key or `Ctrl`/`Shift`/`Alt` combo live in-game (`Esc` cancels), auto-saved to `VIInversePower.ini`.
+- **Toast-Only Notifications:** Replaced GTA VI's native hint banner with clean top-center Carbon Black toast popups (matching VIStancer), including a toast when entering a car with a saved `[vehicle:0x...]` drift setup.
+
+### Changed & Fixed
+- **Default Bracket Hotkeys:** Switched defaults to **`Ctrl + ]`** (Open / Close Menu), **`Ctrl + Shift + ]`** (Quick Toggle ON/OFF), and **`Ctrl + Alt + ]`** (Reload INI) — pairing cleanly with VIStancer's **`Ctrl + [`** and rebindable live in **SETTINGS**.
+- **Multi-Plugin Keyboard Input (`WH_KEYBOARD_LL`):** Switched external overlay input to a lock-free `WH_KEYBOARD_LL` hook chained via `CallNextHookEx` so VIInversePower and VIStancer work reliably side-by-side in Frame-Generation Safe Mode.
+
+## [2.2.0] - 2026-12-24
+
+### Added & Improved
+- Optional `Mini Drift HUD`, `Tight / Lot (Gymkhana)` preset, spacious `576px` overlap-free telemetry cards, lock-free script-tick fast paths, straight-line/on-foot native short-circuits, and cached Direct2D gradient brushes.
+
+## [2.1.0] - 2026-12-24
+
+### Added
+- Frame-Generation-safe Direct2D + DirectWrite interactive menu, Win32 Raw Input, async gamepad thread, per-car INI saving, camera-safe control lock, and GTA VI top-speed calibration (`66 m/s`).
+
+## [2.0.0] - 2026-12-24
+
+### Added
+- Progressive drift grip, handbrake kick initiation, counter-steer bonus, yaw-rate spinout damping, drift profiles, and per-vehicle INI overrides.
+
+## [1.0.0] - 2026-12-24
+
+### Added
+- Initial pure-native GTA VI / VISE port of dynamic InversePower drift torque compensation.

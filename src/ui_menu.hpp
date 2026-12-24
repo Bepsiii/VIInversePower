@@ -1,0 +1,88 @@
+#pragma once
+
+#include <vise.h>
+#include "inverse_power.hpp"
+
+#include <atomic>
+#include <condition_variable>
+#include <cstdint>
+#include <mutex>
+#include <thread>
+
+namespace invpower {
+
+class UiMenu {
+public:
+    explicit UiMenu(InversePowerEngine& engine);
+    ~UiMenu();
+
+    void start_pad_thread();
+    void shutdown();
+
+    void toggle_menu();
+    bool is_open() const noexcept { return open_atomic_.load(std::memory_order_relaxed); }
+
+    void on_key(uint32_t vk_code, int32_t down, uint32_t modifiers);
+    void tick_input(double dt_seconds);
+    void render(const vise_draw_api_v1* draw);
+
+private:
+    enum class Tab : int {
+        Profiles  = 0,
+        Torque    = 1,
+        Grip      = 2,
+        LiveInfo  = 3,
+        Settings  = 4,
+        Count     = 5
+    };
+
+    enum class CaptureTarget : uint8_t {
+        None   = 0,
+        Menu   = 1,
+        Toggle = 2,
+        Reload = 3
+    };
+
+    void handle_action_up();
+    void handle_action_down();
+    void handle_action_adjust(int dir, bool fine, bool coarse);
+    void handle_action_accept();
+    void handle_action_reset_item();
+    void handle_tab_delta(int delta);
+    int  current_tab_item_count() const;
+
+    void pad_thread_main();
+    void process_gamepad_state(double dt_seconds, uint64_t packed);
+
+    InversePowerEngine& engine_;
+    mutable std::mutex  mtx_;
+
+    bool              open_           = false;
+    std::atomic<bool> open_atomic_{ false };
+    Tab               tab_            = Tab::Profiles;
+    int               selected_row_   = 0;
+    CaptureTarget     capture_target_ = CaptureTarget::None;
+
+    bool   held_left_    = false;
+    bool   held_right_   = false;
+    bool   held_up_      = false;
+    bool   held_down_    = false;
+    bool   mod_shift_    = false;
+    bool   mod_ctrl_     = false;
+    double repeat_timer_ = 0.0;
+    double repeat_delay_ = 0.0;
+
+    uint16_t prev_pad_btns_           = 0;
+    uint16_t prev_nav_dirs_           = 0;
+    double   pad_repeat_t_            = 0.0;
+    double   lock_release_cooldown_s_ = 0.0;
+
+    std::atomic<uint64_t>   pad_atomic_state_{ 0 };
+    std::mutex              pad_stop_mtx_;
+    std::condition_variable pad_cv_;
+    bool                    pad_stop_    = false;
+    bool                    pad_started_ = false;
+    std::thread             pad_thread_;
+};
+
+} // namespace invpower
