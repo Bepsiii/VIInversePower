@@ -39,3 +39,9 @@ All keyboard hotkeys **and the controller open/close bind** can be rebound live 
 - **Grand Theft Auto VI** (`1.0.2.1`) with **VI Script Extender (VISE `0.9.8+`)** installed (works with **VODKA** or any runner with VISE).
 - **Automatic:** Run `Install-VIInversePower.cmd`.
 - **Manual:** Copy `VIInversePower.asi` and `VIInversePower.ini` into `<RunnerDir>\plugins\`.
+
+---
+
+## Official Downloads
+
+- Official releases are hosted exclusively on **GitHub**, **GTA6-Mods**, and **LibertyCity** ([Bepsi's Profile](https://libertycity.net/user/Bepsi/)). Unauthorized reuploads or mirrors on third-party websites are not permitted.
