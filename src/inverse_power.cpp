@@ -200,7 +200,7 @@ bool InversePowerEngine::init(const vise_host_api_v1* host, const std::string& p
             format_hotkey(cfg_.reload_key).c_str());
         log(VISE_LOG_INFO, buf);
     } else {
-        log(VISE_LOG_INFO, "Created default VIInversePower.ini (v2.4.0)");
+        log(VISE_LOG_INFO, "Created default VIInversePower.ini (v2.4.1)");
     }
 
     resolve_natives();
@@ -305,6 +305,13 @@ void InversePowerEngine::block_game_controls_frame() {
     } else {
         for (uint32_t h : kBlockedOnFoot) nat_disable_control(0, h);
     }
+}
+
+bool InversePowerEngine::is_other_vise_menu_open() const {
+    if (!host_ || !host_->is_menu_open) return false;
+    int32_t mopen = 0;
+    if (host_->is_menu_open(host_->ctx, &mopen) != VISE_OK) return false;
+    return (mopen != 0) && !we_set_menu_open_ && !controls_locked_.load(std::memory_order_relaxed);
 }
 
 void InversePowerEngine::set_game_controls_locked(bool locked) {

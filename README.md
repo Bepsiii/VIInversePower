@@ -18,7 +18,7 @@ All keyboard hotkeys **and the controller open/close bind** can be rebound live 
 
 ---
 
-## Features (v2.4.0)
+## Features (v2.4.1)
 
 - **Overhauled Carbon Black UI (Mild Transparency + White Text + 8 Accent Colours):**
   - Sleek compact `460px` smoked carbon glass (`85%` opacity) with crisp white text, refined Regular/Semibold typography, and **8 live-switchable accent colours** (`Electric Cyan`, `Vice Magenta`, `Sunset Amber`, `Ice White`, `Emerald Mint`, `Crimson Red`, `Cobalt Blue`, `Royal Violet`) saved to `VIInversePower.ini`.

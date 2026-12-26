@@ -4,6 +4,12 @@ All notable changes to **VIInversePower** (by **Bepsi**) are documented in this 
 
 > Disclaimer: Independent GTA VI mod by Bepsi, inspired by InversePower. Not affiliated with or endorsed by ikt or the original InversePower team.
 
+## [2.4.1] - 2026-12-26
+
+### Fixed
+- **DualSense / PlayStation SDL3 Controller Support Alongside XInput:** Removed the `if (!any_xi)` gate in the gamepad polling thread so DualSense / DualShock / Switch controllers over SDL3 are polled cleanly even when a virtual XInput device or VODKA/Steam XInput slot 0 is active.
+- **Other VISE Overlay Guard:** VIInversePower now checks `host->is_menu_open` before opening so it won't pop open on top of another active VISE overlay menu.
+
 ## [2.4.0] - 2026-12-24
 
 ### Added

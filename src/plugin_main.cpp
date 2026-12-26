@@ -111,7 +111,7 @@ VISE_PLUGIN_ENTRY(const vise_host_api_v1* host, vise_plugin_info_v1* info) {
     info->abi_major = VISE_ABI_MAJOR;
     info->abi_minor = host->abi_minor;
     info->name      = vise::view("VIInversePower");
-    info->version   = vise::view("2.4.0");
+    info->version   = vise::view("2.4.1");
     info->author    = vise::view("Bepsi");
 
     auto* st = new PluginState();
@@ -137,7 +137,7 @@ VISE_PLUGIN_ENTRY(const vise_host_api_v1* host, vise_plugin_info_v1* info) {
     g_state = st;
 
     if (host->log) {
-        std::string msg = "[VIInversePower] Loaded v2.4.0 by Bepsi (external Frame-Gen-safe overlay; inspired by InversePower, not affiliated with ikt) - " +
+        std::string msg = "[VIInversePower] Loaded v2.4.1 by Bepsi (external Frame-Gen-safe overlay; inspired by InversePower, not affiliated with ikt) - " +
             invpower::format_hotkey(st->engine->menu_key()) + " (or " +
             invpower::format_pad_binding(st->engine->pad_menu_bind()) + ") open menu, " +
             invpower::format_hotkey(st->engine->toggle_key()) + " toggle";

@@ -507,6 +507,9 @@ void UiMenu::on_key(uint32_t vk_code, int32_t down, uint32_t modifiers) {
 
     if (is_down && !is_repeat) {
         if (matches_hotkey(engine_.menu_key(), vk_code, modifiers)) {
+            if (!open_atomic_.load(std::memory_order_relaxed) && engine_.is_other_vise_menu_open()) {
+                return;
+            }
             toggle_menu();
             return;
         }
@@ -606,7 +609,7 @@ void UiMenu::pad_thread_main() {
     for (;;) {
         auto now = std::chrono::steady_clock::now();
         uint16_t cur = 0, stick_d = 0;
-        bool fine = false, coarse = false, any_xi = false, any_pad = false;
+        bool fine = false, coarse = false, any_pad = false;
 
         if (xinput_fn) {
             auto fn = reinterpret_cast<FnXInputGetState>(xinput_fn);
@@ -618,7 +621,7 @@ void UiMenu::pad_thread_main() {
                 RawXInputState st{};
                 if (fn(slot, &st) == 0) {
                     connected_xinput_mask |= bit;
-                    any_xi = any_pad = true;
+                    any_pad = true;
                     cur |= st.Gamepad.wButtons;
                     if (st.Gamepad.bLeftTrigger  > 110) fine   = true;
                     if (st.Gamepad.bRightTrigger > 110) coarse = true;
@@ -632,84 +635,82 @@ void UiMenu::pad_thread_main() {
             }
         }
 
-        if (!any_xi) {
-            if (!sdl_tried) {
-                if (HMODULE sdl = GetModuleHandleA("SDL3.dll")) {
-                    sdl_tried             = true;
-                    sdl_was_init          = reinterpret_cast<void*>(GetProcAddress(sdl, "SDL_WasInit"));
-                    sdl_lock_joysticks    = reinterpret_cast<void*>(GetProcAddress(sdl, "SDL_LockJoysticks"));
-                    sdl_unlock_joysticks  = reinterpret_cast<void*>(GetProcAddress(sdl, "SDL_UnlockJoysticks"));
-                    sdl_get_gamepads      = reinterpret_cast<void*>(GetProcAddress(sdl, "SDL_GetGamepads"));
-                    sdl_get_from_id       = reinterpret_cast<void*>(GetProcAddress(sdl, "SDL_GetGamepadFromID"));
-                    sdl_gamepad_connected = reinterpret_cast<void*>(GetProcAddress(sdl, "SDL_GamepadConnected"));
-                    sdl_get_button        = reinterpret_cast<void*>(GetProcAddress(sdl, "SDL_GetGamepadButton"));
-                    sdl_get_axis          = reinterpret_cast<void*>(GetProcAddress(sdl, "SDL_GetGamepadAxis"));
-                    sdl_free              = reinterpret_cast<void*>(GetProcAddress(sdl, "SDL_free"));
-                }
+        // Poll SDL3 (DualSense / DualShock / Switch Pro) alongside XInput so DualSense still
+        // works even when VODKA / Steam / a virtual XInput device occupies XInput slot 0.
+        if (!sdl_tried) {
+            if (HMODULE sdl = GetModuleHandleA("SDL3.dll")) {
+                sdl_tried             = true;
+                sdl_was_init          = reinterpret_cast<void*>(GetProcAddress(sdl, "SDL_WasInit"));
+                sdl_lock_joysticks    = reinterpret_cast<void*>(GetProcAddress(sdl, "SDL_LockJoysticks"));
+                sdl_unlock_joysticks  = reinterpret_cast<void*>(GetProcAddress(sdl, "SDL_UnlockJoysticks"));
+                sdl_get_gamepads      = reinterpret_cast<void*>(GetProcAddress(sdl, "SDL_GetGamepads"));
+                sdl_get_from_id       = reinterpret_cast<void*>(GetProcAddress(sdl, "SDL_GetGamepadFromID"));
+                sdl_gamepad_connected = reinterpret_cast<void*>(GetProcAddress(sdl, "SDL_GamepadConnected"));
+                sdl_get_button        = reinterpret_cast<void*>(GetProcAddress(sdl, "SDL_GetGamepadButton"));
+                sdl_get_axis          = reinterpret_cast<void*>(GetProcAddress(sdl, "SDL_GetGamepadAxis"));
+                sdl_free              = reinterpret_cast<void*>(GetProcAddress(sdl, "SDL_free"));
             }
+        }
 
-            bool should_poll_sdl = sdl_pad_present || ((now - last_sdl_probe) >= std::chrono::milliseconds(1500));
-            if (should_poll_sdl && sdl_get_gamepads && sdl_get_from_id && sdl_get_button && sdl_get_axis && sdl_free) {
-                last_sdl_probe = now;
-                using FnWasInit     = uint32_t  (__cdecl*)(uint32_t);
-                using FnVoid        = void      (__cdecl*)();
-                using FnGetGamepads = uint32_t* (__cdecl*)(int*);
-                using FnGetFromId   = void*     (__cdecl*)(uint32_t);
-                using FnConnected   = uint8_t   (__cdecl*)(void*);
-                using FnGetButton   = uint8_t   (__cdecl*)(void*, int);
-                using FnGetAxis     = int16_t   (__cdecl*)(void*, int);
-                using FnFree        = void      (__cdecl*)(void*);
+        bool should_poll_sdl = sdl_pad_present || ((now - last_sdl_probe) >= std::chrono::milliseconds(1500));
+        if (should_poll_sdl && sdl_get_gamepads && sdl_get_from_id && sdl_get_button && sdl_get_axis && sdl_free) {
+            last_sdl_probe = now;
+            using FnWasInit     = uint32_t  (__cdecl*)(uint32_t);
+            using FnVoid        = void      (__cdecl*)();
+            using FnGetGamepads = uint32_t* (__cdecl*)(int*);
+            using FnGetFromId   = void*     (__cdecl*)(uint32_t);
+            using FnConnected   = uint8_t   (__cdecl*)(void*);
+            using FnGetButton   = uint8_t   (__cdecl*)(void*, int);
+            using FnGetAxis     = int16_t   (__cdecl*)(void*, int);
+            using FnFree        = void      (__cdecl*)(void*);
 
-                constexpr uint32_t kSdlInitGamepad = 0x00002000u;
-                bool sdl_ready = !sdl_was_init ||
-                    ((reinterpret_cast<FnWasInit>(sdl_was_init)(kSdlInitGamepad) & kSdlInitGamepad) != 0);
+            constexpr uint32_t kSdlInitGamepad = 0x00002000u;
+            bool sdl_ready = !sdl_was_init ||
+                ((reinterpret_cast<FnWasInit>(sdl_was_init)(kSdlInitGamepad) & kSdlInitGamepad) != 0);
 
-                bool found_sdl = false;
-                if (sdl_ready) {
-                    int count = 0;
-                    if (uint32_t* ids = reinterpret_cast<FnGetGamepads>(sdl_get_gamepads)(&count)) {
-                        if (count > 0) {
-                            if (sdl_lock_joysticks) reinterpret_cast<FnVoid>(sdl_lock_joysticks)();
-                            for (int i = 0; i < count; ++i) {
-                                void* gp = reinterpret_cast<FnGetFromId>(sdl_get_from_id)(ids[i]);
-                                if (!gp) continue;
-                                if (sdl_gamepad_connected && !reinterpret_cast<FnConnected>(sdl_gamepad_connected)(gp)) continue;
-                                found_sdl = any_pad = true;
-                                auto fn_btn  = reinterpret_cast<FnGetButton>(sdl_get_button);
-                                auto fn_axis = reinterpret_cast<FnGetAxis>(sdl_get_axis);
-                                if (fn_btn(gp, 0))  cur |= kPadA;
-                                if (fn_btn(gp, 1))  cur |= kPadB;
-                                if (fn_btn(gp, 2))  cur |= kPadX;
-                                if (fn_btn(gp, 3))  cur |= kPadY;
-                                if (fn_btn(gp, 4))  cur |= kPadBack;
-                                if (fn_btn(gp, 6))  cur |= kPadStart;
-                                if (fn_btn(gp, 7))  cur |= kPadL3;
-                                if (fn_btn(gp, 8))  cur |= kPadR3;
-                                if (fn_btn(gp, 9))  cur |= kPadLB;
-                                if (fn_btn(gp, 10)) cur |= kPadRB;
-                                if (fn_btn(gp, 11)) cur |= kPadUp;
-                                if (fn_btn(gp, 12)) cur |= kPadDown;
-                                if (fn_btn(gp, 13)) cur |= kPadLeft;
-                                if (fn_btn(gp, 14)) cur |= kPadRight;
+            bool found_sdl = false;
+            if (sdl_ready) {
+                int count = 0;
+                if (uint32_t* ids = reinterpret_cast<FnGetGamepads>(sdl_get_gamepads)(&count)) {
+                    if (count > 0) {
+                        if (sdl_lock_joysticks) reinterpret_cast<FnVoid>(sdl_lock_joysticks)();
+                        for (int i = 0; i < count; ++i) {
+                            void* gp = reinterpret_cast<FnGetFromId>(sdl_get_from_id)(ids[i]);
+                            if (!gp) continue;
+                            if (sdl_gamepad_connected && !reinterpret_cast<FnConnected>(sdl_gamepad_connected)(gp)) continue;
+                            found_sdl = any_pad = true;
+                            auto fn_btn  = reinterpret_cast<FnGetButton>(sdl_get_button);
+                            auto fn_axis = reinterpret_cast<FnGetAxis>(sdl_get_axis);
+                            if (fn_btn(gp, 0))  cur |= kPadA;
+                            if (fn_btn(gp, 1))  cur |= kPadB;
+                            if (fn_btn(gp, 2))  cur |= kPadX;
+                            if (fn_btn(gp, 3))  cur |= kPadY;
+                            if (fn_btn(gp, 4))  cur |= kPadBack;
+                            if (fn_btn(gp, 6))  cur |= kPadStart;
+                            if (fn_btn(gp, 7))  cur |= kPadL3;
+                            if (fn_btn(gp, 8))  cur |= kPadR3;
+                            if (fn_btn(gp, 9))  cur |= kPadLB;
+                            if (fn_btn(gp, 10)) cur |= kPadRB;
+                            if (fn_btn(gp, 11)) cur |= kPadUp;
+                            if (fn_btn(gp, 12)) cur |= kPadDown;
+                            if (fn_btn(gp, 13)) cur |= kPadLeft;
+                            if (fn_btn(gp, 14)) cur |= kPadRight;
 
-                                int16_t lx = fn_axis(gp, 0), ly = fn_axis(gp, 1);
-                                int16_t lt = fn_axis(gp, 4), rt = fn_axis(gp, 5);
-                                if (lt > 14000) fine   = true;
-                                if (rt > 14000) coarse = true;
-                                if (lx < -19000) stick_d |= kPadLeft;
-                                if (lx >  19000) stick_d |= kPadRight;
-                                if (ly < -19000) stick_d |= kPadUp;
-                                if (ly >  19000) stick_d |= kPadDown;
-                            }
-                            if (sdl_unlock_joysticks) reinterpret_cast<FnVoid>(sdl_unlock_joysticks)();
+                            int16_t lx = fn_axis(gp, 0), ly = fn_axis(gp, 1);
+                            int16_t lt = fn_axis(gp, 4), rt = fn_axis(gp, 5);
+                            if (lt > 14000) fine   = true;
+                            if (rt > 14000) coarse = true;
+                            if (lx < -19000) stick_d |= kPadLeft;
+                            if (lx >  19000) stick_d |= kPadRight;
+                            if (ly < -19000) stick_d |= kPadUp;
+                            if (ly >  19000) stick_d |= kPadDown;
                         }
-                        reinterpret_cast<FnFree>(sdl_free)(ids);
+                        if (sdl_unlock_joysticks) reinterpret_cast<FnVoid>(sdl_unlock_joysticks)();
                     }
+                    reinterpret_cast<FnFree>(sdl_free)(ids);
                 }
-                sdl_pad_present = found_sdl;
             }
-        } else {
-            sdl_pad_present = false;
+            sdl_pad_present = found_sdl;
         }
 
         uint64_t packed = static_cast<uint64_t>(cur)
@@ -769,6 +770,9 @@ void UiMenu::process_gamepad_state(double dt_seconds, uint64_t packed) {
 
     uint16_t bind_mask = engine_.pad_menu_bind_mask();
     if (bind_mask != 0 && ((cur & bind_mask) == bind_mask) && ((edge & bind_mask) != 0)) {
+        if (!open_ && engine_.is_other_vise_menu_open()) {
+            return;
+        }
         open_ = !open_;
         capture_target_    = CaptureTarget::None;
         pad_capture_armed_ = false;
@@ -1094,7 +1098,7 @@ void UiMenu::render(const vise_draw_api_v1* d) {
         const float cred_y = panel_y + panel_h - ftr_h - 62.0f * sc;
         d->draw_rect(d->ctx, panel_x + 12.0f * sc, cred_y, panel_w - 24.0f * sc, 54.0f * sc, 1.0f, 1.0f, 1.0f, 0.04f, 5.0f * sc);
         d->draw_rect(d->ctx, panel_x + 12.0f * sc, cred_y, 3.0f * sc, 54.0f * sc, ac.r, ac.g, ac.b, 0.96f, 1.5f * sc);
-        draw_txt(d, panel_x + 24.0f * sc, cred_y + 6.0f * sc, "VIInversePower v2.4.0  -  Created by Bepsi", 11.6f * sc, VISE_TEXT_WEIGHT_SEMIBOLD, 1.0f, 1.0f, 1.0f, 0.98f);
+        draw_txt(d, panel_x + 24.0f * sc, cred_y + 6.0f * sc, "VIInversePower v2.4.1  -  Created by Bepsi", 11.6f * sc, VISE_TEXT_WEIGHT_SEMIBOLD, 1.0f, 1.0f, 1.0f, 0.98f);
         draw_txt(d, panel_x + 24.0f * sc, cred_y + 22.5f * sc, "Independent GTA VI mod inspired by InversePower (Frame-Gen Safe).", 10.3f * sc, VISE_TEXT_WEIGHT_REGULAR, 0.78f, 0.82f, 0.88f, 0.92f);
         draw_txt(d, panel_x + 24.0f * sc, cred_y + 36.5f * sc, "Not affiliated with or endorsed by ikt or the original InversePower team.", 10.1f * sc, VISE_TEXT_WEIGHT_REGULAR, 0.78f, 0.82f, 0.88f, 0.92f);
     } else {

@@ -585,7 +585,7 @@ bool write_config_ini(const std::string& path, const Config& c) {
 
     const DriftTuning& t = c.custom_tuning;
 
-    out << "# VIInversePower v2.4.0 by Bepsi (GTA VI / VISE)\n";
+    out << "# VIInversePower v2.4.1 by Bepsi (GTA VI / VISE)\n";
     out << "# Independent GTA VI mod inspired by InversePower.\n";
     out << "# Not affiliated with or endorsed by ikt or the original InversePower team.\n";
     out << "#\n";

@@ -120,6 +120,7 @@ public:
     bool          has_active_toast() const noexcept    { return toast_active_.load(std::memory_order_relaxed); }
     bool          has_active_mini_hud() const noexcept { return mini_hud_visible_.load(std::memory_order_relaxed); }
     bool          lock_controls() const noexcept       { return lock_controls_atomic_.load(std::memory_order_relaxed); }
+    bool          is_other_vise_menu_open() const;
     void          set_ui_open_hint(bool open) noexcept { ui_open_atomic_.store(open, std::memory_order_relaxed); }
     uint16_t      pad_menu_bind_mask() const noexcept  { return pad_bind_atomic_.load(std::memory_order_relaxed); }
     HotkeyBinding menu_key() const;
