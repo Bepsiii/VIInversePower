@@ -181,6 +181,10 @@ bool InversePowerEngine::init(const vise_host_api_v1* host, const std::string& p
         std::lock_guard<std::mutex> lk(mtx_);
         loaded = load_config_ini(config_path_, cfg_);
         cfg_enabled_atomic_.store(cfg_.enabled, std::memory_order_relaxed);
+        advanced_mode_atomic_.store(cfg_.advanced_mode, std::memory_order_relaxed);
+        menu_pos_right_atomic_.store(cfg_.menu_pos_right, std::memory_order_relaxed);
+        last_tab_atomic_.store(cfg_.last_tab, std::memory_order_relaxed);
+        last_basic_tab_atomic_.store(cfg_.last_basic_tab, std::memory_order_relaxed);
         lock_controls_atomic_.store(cfg_.lock_controls, std::memory_order_relaxed);
         mini_hud_atomic_.store(cfg_.mini_hud, std::memory_order_relaxed);
         debug_log_atomic_.store(cfg_.debug_log_telemetry, std::memory_order_relaxed);
@@ -200,7 +204,7 @@ bool InversePowerEngine::init(const vise_host_api_v1* host, const std::string& p
             format_hotkey(cfg_.reload_key).c_str());
         log(VISE_LOG_INFO, buf);
     } else {
-        log(VISE_LOG_INFO, "Created default VIInversePower.ini (v2.4.1)");
+        log(VISE_LOG_INFO, "Created default VIInversePower.ini (v2.5.0)");
     }
 
     resolve_natives();
@@ -410,6 +414,10 @@ void InversePowerEngine::reload_config(bool notify) {
         std::lock_guard<std::mutex> lk(mtx_);
         cfg_ = std::move(fresh);
         cfg_enabled_atomic_.store(cfg_.enabled, std::memory_order_relaxed);
+        advanced_mode_atomic_.store(cfg_.advanced_mode, std::memory_order_relaxed);
+        menu_pos_right_atomic_.store(cfg_.menu_pos_right, std::memory_order_relaxed);
+        last_tab_atomic_.store(cfg_.last_tab, std::memory_order_relaxed);
+        last_basic_tab_atomic_.store(cfg_.last_basic_tab, std::memory_order_relaxed);
         lock_controls_atomic_.store(cfg_.lock_controls, std::memory_order_relaxed);
         mini_hud_atomic_.store(cfg_.mini_hud, std::memory_order_relaxed);
         debug_log_atomic_.store(cfg_.debug_log_telemetry, std::memory_order_relaxed);
@@ -456,6 +464,7 @@ void InversePowerEngine::set_enabled(bool enabled, bool notify) {
             toast_active_.store(true, std::memory_order_relaxed);
         }
     }
+    save_config_to_ini(false);
     log(VISE_LOG_INFO, enabled ? "Enabled" : "Disabled");
 }
 
@@ -486,6 +495,7 @@ void InversePowerEngine::set_profile(DriftProfile profile, bool notify) {
         }
     }
 
+    save_config_to_ini(false);
     char buf[160];
     std::snprintf(buf, sizeof(buf), "Switched drift profile -> %s (%s)",
         profile_name(profile), profile_summary(profile));
@@ -636,6 +646,54 @@ void InversePowerEngine::cycle_accent_color(int dir) {
     push_toast(std::string("Accent: ") + accent_info(next).name, 1.8);
 }
 
+void InversePowerEngine::set_advanced_mode(bool adv) {
+    {
+        std::lock_guard<std::mutex> lk(mtx_);
+        cfg_.advanced_mode = adv;
+        advanced_mode_atomic_.store(adv, std::memory_order_relaxed);
+    }
+    save_config_to_ini(false);
+    push_toast(adv ? "UI Mode: Advanced (all physics & telemetry tabs)" : "UI Mode: Basic (Quick Drift)", 2.0);
+}
+
+void InversePowerEngine::toggle_advanced_mode() {
+    set_advanced_mode(!advanced_mode());
+}
+
+void InversePowerEngine::set_menu_pos_right(bool right) {
+    {
+        std::lock_guard<std::mutex> lk(mtx_);
+        cfg_.menu_pos_right = right;
+        menu_pos_right_atomic_.store(right, std::memory_order_relaxed);
+    }
+    save_config_to_ini(false);
+    push_toast(right ? "Menu Position: Top-Right" : "Menu Position: Top-Left", 1.8);
+}
+
+void InversePowerEngine::toggle_menu_pos() {
+    set_menu_pos_right(!menu_pos_right());
+}
+
+void InversePowerEngine::set_last_tabs(int adv_tab, int basic_tab) {
+    bool changed = false;
+    {
+        std::lock_guard<std::mutex> lk(mtx_);
+        if (adv_tab >= 0 && adv_tab < 5 && adv_tab != cfg_.last_tab) {
+            cfg_.last_tab = adv_tab;
+            last_tab_atomic_.store(adv_tab, std::memory_order_relaxed);
+            changed = true;
+        }
+        if (basic_tab >= 0 && basic_tab < 2 && basic_tab != cfg_.last_basic_tab) {
+            cfg_.last_basic_tab = basic_tab;
+            last_basic_tab_atomic_.store(basic_tab, std::memory_order_relaxed);
+            changed = true;
+        }
+    }
+    if (changed) {
+        save_config_to_ini(false);
+    }
+}
+
 void InversePowerEngine::set_menu_key(HotkeyBinding b) {
     {
         std::lock_guard<std::mutex> lk(mtx_);
@@ -706,6 +764,8 @@ UiTelemetrySnapshot InversePowerEngine::snapshot_for_ui() const {
     std::lock_guard<std::mutex> lk(mtx_);
     UiTelemetrySnapshot s{};
     s.enabled             = cfg_.enabled;
+    s.advanced_mode       = cfg_.advanced_mode;
+    s.menu_pos_right      = cfg_.menu_pos_right;
     s.active_profile      = cfg_.active_profile;
     s.accent_color        = cfg_.accent_color;
     s.lock_controls       = cfg_.lock_controls;

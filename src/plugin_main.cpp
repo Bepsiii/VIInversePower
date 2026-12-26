@@ -58,7 +58,7 @@ static void VISE_CALL cb_tick(void* user, double dt_seconds) {
     if (st->tick_count == 60) {
         if (st->host && st->host->log) {
             st->host->log(st->host->ctx, VISE_LOG_INFO,
-                vise::view("[VIInversePower] World settled; v2.4 drift physics & Carbon Black overlay active"));
+                vise::view("[VIInversePower] World settled; v2.5 drift physics & Basic/Advanced Carbon Black overlay active"));
         }
         st->ui->start_pad_thread();
         if (st->overlay && !st->overlay_started) {
@@ -69,6 +69,11 @@ static void VISE_CALL cb_tick(void* user, double dt_seconds) {
 
     st->engine->on_tick(dt_seconds);
     st->ui->tick_input(dt_seconds);
+}
+
+static void wake_ext_overlay_cb(void* ctx) {
+    auto* ov = static_cast<invpower::ExternalOverlay*>(ctx);
+    if (ov) ov->wake();
 }
 
 static void VISE_CALL cb_evt_reload(void* user, vise_str_view_t, vise_str_view_t) {
@@ -111,7 +116,7 @@ VISE_PLUGIN_ENTRY(const vise_host_api_v1* host, vise_plugin_info_v1* info) {
     info->abi_major = VISE_ABI_MAJOR;
     info->abi_minor = host->abi_minor;
     info->name      = vise::view("VIInversePower");
-    info->version   = vise::view("2.4.1");
+    info->version   = vise::view("2.5.0");
     info->author    = vise::view("Bepsi");
 
     auto* st = new PluginState();
@@ -121,6 +126,8 @@ VISE_PLUGIN_ENTRY(const vise_host_api_v1* host, vise_plugin_info_v1* info) {
     st->overlay = std::make_unique<invpower::ExternalOverlay>(*st->ui);
 
     st->engine->init(host, resolve_plugin_dir());
+    st->ui->sync_from_engine();
+    st->ui->set_wake_callback(&wake_ext_overlay_cb, st->overlay.get());
 
     // Frame-Gen-safe plugin: registers tick + events (ZERO register_hud / DX12 Present hooks;
     // keyboard input is handled cleanly by ExternalOverlay's multi-plugin WH_KEYBOARD_LL hook!)
@@ -137,7 +144,7 @@ VISE_PLUGIN_ENTRY(const vise_host_api_v1* host, vise_plugin_info_v1* info) {
     g_state = st;
 
     if (host->log) {
-        std::string msg = "[VIInversePower] Loaded v2.4.1 by Bepsi (external Frame-Gen-safe overlay; inspired by InversePower, not affiliated with ikt) - " +
+        std::string msg = "[VIInversePower] Loaded v2.5.0 by Bepsi (Basic/Advanced external Frame-Gen-safe overlay; inspired by InversePower, not affiliated with ikt) - " +
             invpower::format_hotkey(st->engine->menu_key()) + " (or " +
             invpower::format_pad_binding(st->engine->pad_menu_bind()) + ") open menu, " +
             invpower::format_hotkey(st->engine->toggle_key()) + " toggle";
@@ -163,6 +170,7 @@ VISE_PLUGIN_SHUTDOWN(const vise_host_api_v1* host) {
         }
     }
 
+    if (st->ui)      st->ui->set_wake_callback(nullptr, nullptr);
     if (st->overlay) st->overlay->shutdown();
     if (st->ui)      st->ui->shutdown();
     if (st->engine)  st->engine->shutdown();

@@ -1,7 +1,7 @@
 param(
     [switch]$Install,
     [switch]$Package,
-    [string]$Version = "2.1.0",
+    [string]$Version = "2.5.0",
     [string]$VodkaDir = ""
 )
 
@@ -73,6 +73,7 @@ if ($Package) {
 
     New-Item -ItemType Directory -Force -Path (Join-Path $stageDir "plugins") | Out-Null
 
+    Copy-Item -Force (Join-Path $distDir "vise.mod.json")               (Join-Path $stageDir "vise.mod.json")
     Copy-Item -Force $outAsi                                            (Join-Path $stageDir "plugins\VIInversePower.asi")
     Copy-Item -Force (Join-Path $distDir "VIInversePower.ini")          (Join-Path $stageDir "plugins\VIInversePower.ini")
     Copy-Item -Force (Join-Path $distDir "Install-VIInversePower.ps1")  (Join-Path $stageDir "Install-VIInversePower.ps1")

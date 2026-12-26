@@ -43,6 +43,8 @@ struct DriftEvalOutput {
 // Zero-allocation snapshot copied once per frame for the Direct2D menu & telemetry bars
 struct UiTelemetrySnapshot {
     bool          enabled               = true;
+    bool          advanced_mode         = false;
+    bool          menu_pos_right        = false;
     DriftProfile  active_profile        = DriftProfile::Balanced;
     AccentColor   accent_color          = AccentColor::Cyan;
     bool          lock_controls         = true;
@@ -109,6 +111,15 @@ public:
     void set_debug_telemetry(bool dbg);
     void set_accent_color(AccentColor c);
     void cycle_accent_color(int dir);
+    bool advanced_mode() const noexcept { return advanced_mode_atomic_.load(std::memory_order_relaxed); }
+    void set_advanced_mode(bool adv);
+    void toggle_advanced_mode();
+    bool menu_pos_right() const noexcept { return menu_pos_right_atomic_.load(std::memory_order_relaxed); }
+    void set_menu_pos_right(bool right);
+    void toggle_menu_pos();
+    int  last_tab() const noexcept { return last_tab_atomic_.load(std::memory_order_relaxed); }
+    int  last_basic_tab() const noexcept { return last_basic_tab_atomic_.load(std::memory_order_relaxed); }
+    void set_last_tabs(int adv_tab, int basic_tab);
     void set_menu_key(HotkeyBinding b);
     void set_toggle_key(HotkeyBinding b);
     void set_reload_key(HotkeyBinding b);
@@ -174,6 +185,10 @@ private:
     // Lock-free atomics so normal cruising ticks take ZERO mutex locks!
     std::atomic<uint32_t> cfg_gen_{ 1 };
     std::atomic<bool>     cfg_enabled_atomic_{ true };
+    std::atomic<bool>     advanced_mode_atomic_{ false };
+    std::atomic<bool>     menu_pos_right_atomic_{ false };
+    std::atomic<int>      last_tab_atomic_{ 0 };
+    std::atomic<int>      last_basic_tab_atomic_{ 0 };
     std::atomic<bool>     lock_controls_atomic_{ true };
     std::atomic<bool>     mini_hud_atomic_{ false };
     std::atomic<bool>     mini_hud_visible_{ false };

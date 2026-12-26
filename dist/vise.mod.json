@@ -1,0 +1,12 @@
+{
+  "schema": "vise.mod.v1",
+  "id": "vi_inverse_power",
+  "name": "VIInversePower",
+  "version": "2.5.0",
+  "author": "Bepsi",
+  "description": "Dynamic drift torque, slip-angle physics, progressive tyre friction modulation, and live telemetry for GTA VI.",
+  "plugins": [
+    "plugins/VIInversePower.asi"
+  ],
+  "load_order": 0
+}

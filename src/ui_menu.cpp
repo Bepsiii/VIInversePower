@@ -195,6 +195,10 @@ static void build_rows(int tab_idx, const UiTelemetrySnapshot& snap, int capture
         rows.push_back(make_row(RowDef::Kind::Toggle, "Disable On Handbrake", "Pause torque boost while holding handbrake", 0, 0, 1, 0, t.disable_on_handbrake ? "ON" : "OFF", t.disable_on_handbrake));
         rows.push_back(make_row(RowDef::Kind::Toggle, "Affect Motorcycles", "Apply drift compensation to bikes too", 0, 0, 1, 0, t.affect_motorcycles ? "ON" : "OFF", t.affect_motorcycles));
     } else if (tab_idx == 4) { // SETTINGS
+        char mode_val[48];
+        std::snprintf(mode_val, sizeof(mode_val), "< %s >", snap.advanced_mode ? "Advanced" : "Basic");
+        char pos_val[48];
+        std::snprintf(pos_val, sizeof(pos_val), "< %s >", snap.menu_pos_right ? "Top-Right" : "Top-Left");
         char acc_val[48];
         std::snprintf(acc_val, sizeof(acc_val), "< %s >", accent_info(snap.accent_color).name);
         std::string mk = (capture_id == 1) ? "PRESS ANY KEY..."   : format_hotkey(snap.menu_key);
@@ -202,6 +206,8 @@ static void build_rows(int tab_idx, const UiTelemetrySnapshot& snap, int capture
         std::string rk = (capture_id == 3) ? "PRESS ANY KEY..."   : format_hotkey(snap.reload_key);
         std::string pb = (capture_id == 4) ? "PRESS PAD COMBO..." : format_pad_binding(snap.pad_menu_bind);
 
+        rows.push_back(make_row(RowDef::Kind::Cycle,  "UI Mode", "Switch between Basic (Quick Drift) and Advanced (full physics & telemetry)", 0, 0, 1, 0, mode_val, false));
+        rows.push_back(make_row(RowDef::Kind::Cycle,  "Menu Position", "Dock menu on Top-Left or Top-Right corner of the screen (auto-saved)", 0, 0, 1, 0, pos_val, false));
         rows.push_back(make_row(RowDef::Kind::Cycle,  "UI Accent Colour", "Left/Right or Enter to change accent colour (auto-saved)", 0, 0, 7, 0, acc_val, false));
         rows.push_back(make_row(RowDef::Kind::Hotkey, "Keyboard Menu Hotkey", "Enter then press ANY key or Ctrl/Shift/Alt combo (Esc cancels)", 0, 0, 0, 0, mk.c_str(), false, capture_id == 1));
         rows.push_back(make_row(RowDef::Kind::Hotkey, "Quick Toggle ON / OFF Hotkey", "Enter then press ANY key or modifier combo (Esc cancels)", 0, 0, 0, 0, tk.c_str(), false, capture_id == 2));
@@ -213,6 +219,31 @@ static void build_rows(int tab_idx, const UiTelemetrySnapshot& snap, int capture
         rows.push_back(make_row(RowDef::Kind::Action, "Reset All Binds to Defaults", "Restore Ctrl+], Ctrl+Shift+], Ctrl+Alt+] & RB+Down controller bind", 0, 0, 0, 0, "RESET", false));
         rows.push_back(make_row(RowDef::Kind::Action, "Reload VIInversePower.ini", "Reload all settings & vehicle overrides from disk", 0, 0, 0, 0, "RELOAD", false));
     }
+}
+
+static void build_basic_rows(int basic_tab, const UiTelemetrySnapshot& snap, int capture_id, RowList& rows) {
+    if (basic_tab == 1) {
+        build_rows(4, snap, capture_id, rows);
+        return;
+    }
+    rows.clear();
+    const DriftTuning& t = snap.tuning;
+    char b[48];
+    char prof_val[48];
+    std::snprintf(prof_val, sizeof(prof_val), "< %s >", profile_name(snap.active_profile));
+    char fric_txt[48];
+    if (t.drift_friction_min >= 0.995f) std::snprintf(fric_txt, sizeof(fric_txt), "1.00 (STOCK)");
+    else std::snprintf(fric_txt, sizeof(fric_txt), "%.2f", t.drift_friction_min);
+
+    rows.push_back(make_row(RowDef::Kind::Toggle, "InversePower Master", "Enable or disable dynamic drift torque compensation", 0, 0, 1, 1, snap.enabled ? "ON" : "OFF", snap.enabled));
+    rows.push_back(make_row(RowDef::Kind::Cycle,  "Drift Profile", profile_summary(snap.active_profile), 0, 0, 5, 0, prof_val, false));
+    rows.push_back(make_row(RowDef::Kind::Slider, "Drift Power (Max Torque)", "Peak wheel torque multiplier while sliding (1.00x = stock)", t.max_torque_mult, 1.0f, 8.0f, 3.20f, fmt_x(b, t.max_torque_mult), false));
+    rows.push_back(make_row(RowDef::Kind::Slider, "Rear Grip (Min Friction)", "Progressive slip in deep drift (1.00 = stock, lower = looser)", t.drift_friction_min, 0.40f, 1.00f, 0.78f, fric_txt, false));
+    rows.push_back(make_row(RowDef::Kind::Slider, "Handbrake Kick Boost", "Extra torque surge right after tapping handbrake", t.kick_torque_bonus, 0.0f, 3.0f, 0.85f, fmt_px(b, t.kick_torque_bonus), false));
+    rows.push_back(make_row(RowDef::Kind::Toggle, "Mini Drift HUD (While Sliding)", "Show compact live angle & torque readout only while drifting", 0, 0, 1, 0, snap.mini_hud ? "ON" : "OFF", snap.mini_hud));
+    rows.push_back(make_row(RowDef::Kind::Action, "Save Car Override (This Model)", "Persist current drift setup specifically for this vehicle model", 0, 0, 0, 0, snap.has_car_override ? "SAVED" : "SAVE", false));
+    rows.push_back(make_row(RowDef::Kind::Action, "Save All Settings to INI", "Save active profile, sliders, accent & hotkeys to disk", 0, 0, 0, 0, "SAVE", false));
+    rows.push_back(make_row(RowDef::Kind::Cycle,  "Switch to Advanced Mode", "Unlock all 5 tabs (Torque, Grip, Telemetry & Settings) or press F / Y", 0, 0, 1, 0, "< Basic >", false));
 }
 
 } // namespace
@@ -246,6 +277,19 @@ void UiMenu::shutdown() {
     engine_.set_game_controls_locked(false);
 }
 
+void UiMenu::sync_from_engine() {
+    std::lock_guard<std::mutex> lk(mtx_);
+    int lt = engine_.last_tab();
+    if (lt >= 0 && lt < static_cast<int>(Tab::Count)) {
+        tab_ = static_cast<Tab>(lt);
+    }
+    int bt = engine_.last_basic_tab();
+    if (bt >= 0 && bt < 2) {
+        basic_tab_ = bt;
+    }
+    selected_row_ = 0;
+}
+
 void UiMenu::toggle_menu() {
     std::lock_guard<std::mutex> lk(mtx_);
     open_ = !open_;
@@ -257,17 +301,36 @@ void UiMenu::toggle_menu() {
     if (!open_) {
         held_left_ = held_right_ = held_up_ = held_down_ = false;
     }
+    wake_overlay();
 }
 
 int UiMenu::current_tab_item_count() const {
+    if (!engine_.advanced_mode()) {
+        return (basic_tab_ == 0) ? 9 : 12;
+    }
     switch (tab_) {
         case Tab::Profiles: return 10;
         case Tab::Torque:   return 10;
         case Tab::Grip:     return 12;
         case Tab::LiveInfo: return 0;
-        case Tab::Settings: return 10;
+        case Tab::Settings: return 12;
         default:            return 0;
     }
+}
+
+void UiMenu::handle_toggle_ui_mode() {
+    capture_target_    = CaptureTarget::None;
+    pad_capture_armed_ = false;
+    pad_capture_peak_  = 0;
+    bool next_adv = !engine_.advanced_mode();
+    engine_.set_advanced_mode(next_adv);
+    if (next_adv) {
+        tab_ = (basic_tab_ == 1) ? Tab::Settings : Tab::Profiles;
+    } else {
+        basic_tab_ = (tab_ == Tab::Settings) ? 1 : 0;
+    }
+    engine_.set_last_tabs(static_cast<int>(tab_), basic_tab_);
+    selected_row_ = 0;
 }
 
 void UiMenu::handle_action_up() {
@@ -286,8 +349,15 @@ void UiMenu::handle_tab_delta(int delta) {
     capture_target_    = CaptureTarget::None;
     pad_capture_armed_ = false;
     pad_capture_peak_  = 0;
+    if (!engine_.advanced_mode()) {
+        basic_tab_ = (basic_tab_ + delta + 2) % 2;
+        engine_.set_last_tabs(static_cast<int>(tab_), basic_tab_);
+        selected_row_ = 0;
+        return;
+    }
     int t = (static_cast<int>(tab_) + delta + static_cast<int>(Tab::Count)) % static_cast<int>(Tab::Count);
     tab_ = static_cast<Tab>(t);
+    engine_.set_last_tabs(static_cast<int>(tab_), basic_tab_);
     int n = current_tab_item_count();
     if (n <= 0) selected_row_ = 0;
     else if (selected_row_ >= n) selected_row_ = n - 1;
@@ -296,6 +366,57 @@ void UiMenu::handle_tab_delta(int delta) {
 void UiMenu::handle_action_adjust(int dir, bool fine, bool coarse) {
     float mult = fine ? 0.25f : (coarse ? 3.0f : 1.0f);
     int row = selected_row_;
+    const bool adv = engine_.advanced_mode();
+    const bool on_settings = adv ? (tab_ == Tab::Settings) : (basic_tab_ == 1);
+
+    if (on_settings) {
+        if (row == 0) {
+            handle_toggle_ui_mode();
+        } else if (row == 1) {
+            engine_.toggle_menu_pos();
+        } else if (row == 2) {
+            engine_.cycle_accent_color(dir);
+        } else if (row == 6) {
+            engine_.cycle_pad_menu_bind(dir);
+        } else if (row == 7) {
+            auto snap = engine_.snapshot_for_ui();
+            engine_.set_mini_hud(!snap.mini_hud);
+            engine_.save_config_to_ini(false);
+        } else if (row == 8) {
+            engine_.set_lock_controls(!engine_.lock_controls());
+            engine_.save_config_to_ini(false);
+        } else if (row == 9) {
+            auto snap = engine_.snapshot_for_ui();
+            engine_.set_debug_telemetry(!snap.debug_log_telemetry);
+            engine_.save_config_to_ini(false);
+        }
+        return;
+    }
+
+    if (!adv) { // BASIC QUICK DRIFT
+        switch (row) {
+            case 0: engine_.toggle_enabled(false); break;
+            case 1: {
+                auto snap = engine_.snapshot_for_ui();
+                int n = static_cast<int>(DriftProfile::Count);
+                int next = (static_cast<int>(snap.active_profile) + dir + n) % n;
+                engine_.set_profile(static_cast<DriftProfile>(next), false);
+                break;
+            }
+            case 2: engine_.edit_active_tuning([&](DriftTuning& t) { t.max_torque_mult    += dir * 0.10f * mult; }); break;
+            case 3: engine_.edit_active_tuning([&](DriftTuning& t) { t.drift_friction_min += dir * 0.02f * mult; }); break;
+            case 4: engine_.edit_active_tuning([&](DriftTuning& t) { t.kick_torque_bonus  += dir * 0.10f * mult; }); break;
+            case 5: {
+                auto snap = engine_.snapshot_for_ui();
+                engine_.set_mini_hud(!snap.mini_hud);
+                engine_.save_config_to_ini(false);
+                break;
+            }
+            case 8: handle_toggle_ui_mode(); break;
+            default: break;
+        }
+        return;
+    }
 
     if (tab_ == Tab::Profiles) {
         if (row == 0) {
@@ -305,26 +426,6 @@ void UiMenu::handle_action_adjust(int dir, bool fine, bool coarse) {
             int n = static_cast<int>(DriftProfile::Count);
             int next = (static_cast<int>(snap.active_profile) + dir + n) % n;
             engine_.set_profile(static_cast<DriftProfile>(next), false);
-        }
-        return;
-    }
-
-    if (tab_ == Tab::Settings) {
-        if (row == 0) {
-            engine_.cycle_accent_color(dir);
-        } else if (row == 4) {
-            engine_.cycle_pad_menu_bind(dir);
-        } else if (row == 5) {
-            auto snap = engine_.snapshot_for_ui();
-            engine_.set_mini_hud(!snap.mini_hud);
-            engine_.save_config_to_ini(false);
-        } else if (row == 6) {
-            engine_.set_lock_controls(!engine_.lock_controls());
-            engine_.save_config_to_ini(false);
-        } else if (row == 7) {
-            auto snap = engine_.snapshot_for_ui();
-            engine_.set_debug_telemetry(!snap.debug_log_telemetry);
-            engine_.save_config_to_ini(false);
         }
         return;
     }
@@ -371,6 +472,53 @@ void UiMenu::handle_action_adjust(int dir, bool fine, bool coarse) {
 
 void UiMenu::handle_action_accept() {
     int row = selected_row_;
+    const bool adv = engine_.advanced_mode();
+    const bool on_settings = adv ? (tab_ == Tab::Settings) : (basic_tab_ == 1);
+
+    if (on_settings) {
+        switch (row) {
+            case 0: handle_toggle_ui_mode(); break;
+            case 1: engine_.toggle_menu_pos(); break;
+            case 2: engine_.cycle_accent_color(+1); break;
+            case 3: capture_target_ = CaptureTarget::Menu; break;
+            case 4: capture_target_ = CaptureTarget::Toggle; break;
+            case 5: capture_target_ = CaptureTarget::Reload; break;
+            case 6:
+                capture_target_    = CaptureTarget::PadMenu;
+                pad_capture_armed_ = false;
+                pad_capture_peak_  = 0;
+                break;
+            case 7: case 8: case 9:
+                handle_action_adjust(+1, false, false);
+                break;
+            case 10:
+                engine_.set_menu_key({ 0xDD, MOD_CTRL });
+                engine_.set_toggle_key({ 0xDD, MOD_CTRL | MOD_SHIFT });
+                engine_.set_reload_key({ 0xDD, MOD_CTRL | MOD_ALT });
+                engine_.set_pad_menu_bind({ static_cast<uint16_t>(PAD_RB | PAD_DOWN) });
+                engine_.push_toast("Reset binds to Ctrl+] / Shift / Alt & RB+Down", 2.6);
+                break;
+            case 11:
+                engine_.reload_config(true);
+                break;
+            default: break;
+        }
+        return;
+    }
+
+    if (!adv) {
+        switch (row) {
+            case 0: engine_.toggle_enabled(false); break;
+            case 1: engine_.cycle_profile(false); break;
+            case 5: handle_action_adjust(+1, false, false); break;
+            case 6: engine_.save_vehicle_override(true); break;
+            case 7: engine_.save_config_to_ini(true); break;
+            case 8: handle_toggle_ui_mode(); break;
+            default: break;
+        }
+        return;
+    }
+
     if (tab_ == Tab::Profiles) {
         switch (row) {
             case 0: engine_.toggle_enabled(false); break;
@@ -387,34 +535,6 @@ void UiMenu::handle_action_accept() {
         }
         return;
     }
-    if (tab_ == Tab::Settings) {
-        switch (row) {
-            case 0: engine_.cycle_accent_color(+1); break;
-            case 1: capture_target_ = CaptureTarget::Menu; break;
-            case 2: capture_target_ = CaptureTarget::Toggle; break;
-            case 3: capture_target_ = CaptureTarget::Reload; break;
-            case 4:
-                capture_target_    = CaptureTarget::PadMenu;
-                pad_capture_armed_ = false;
-                pad_capture_peak_  = 0;
-                break;
-            case 5: case 6: case 7:
-                handle_action_adjust(+1, false, false);
-                break;
-            case 8:
-                engine_.set_menu_key({ 0xDD, MOD_CTRL });
-                engine_.set_toggle_key({ 0xDD, MOD_CTRL | MOD_SHIFT });
-                engine_.set_reload_key({ 0xDD, MOD_CTRL | MOD_ALT });
-                engine_.set_pad_menu_bind({ static_cast<uint16_t>(PAD_RB | PAD_DOWN) });
-                engine_.push_toast("Reset binds to Ctrl+] / Shift / Alt & RB+Down", 2.6);
-                break;
-            case 9:
-                engine_.reload_config(true);
-                break;
-            default: break;
-        }
-        return;
-    }
     if (tab_ == Tab::Torque && row == 9) {
         engine_.edit_active_tuning([](DriftTuning& t) { t.auto_scale_by_top_speed = !t.auto_scale_by_top_speed; });
     } else if (tab_ == Tab::Grip && (row >= 9 && row <= 11)) {
@@ -425,6 +545,24 @@ void UiMenu::handle_action_accept() {
 void UiMenu::handle_action_reset_item() {
     DriftTuning def{};
     int row = selected_row_;
+    const bool adv = engine_.advanced_mode();
+    const bool on_settings = adv ? (tab_ == Tab::Settings) : (basic_tab_ == 1);
+
+    if (on_settings) {
+        if (row == 1)      engine_.set_menu_pos_right(false);
+        else if (row == 3) engine_.set_menu_key({ 0xDD, MOD_CTRL });
+        else if (row == 4) engine_.set_toggle_key({ 0xDD, MOD_CTRL | MOD_SHIFT });
+        else if (row == 5) engine_.set_reload_key({ 0xDD, MOD_CTRL | MOD_ALT });
+        else if (row == 6) engine_.set_pad_menu_bind({ static_cast<uint16_t>(PAD_RB | PAD_DOWN) });
+        return;
+    }
+    if (!adv) {
+        if (row == 2)      engine_.edit_active_tuning([&](DriftTuning& t) { t.max_torque_mult    = def.max_torque_mult; });
+        else if (row == 3) engine_.edit_active_tuning([&](DriftTuning& t) { t.drift_friction_min = def.drift_friction_min; });
+        else if (row == 4) engine_.edit_active_tuning([&](DriftTuning& t) { t.kick_torque_bonus  = def.kick_torque_bonus; });
+        return;
+    }
+
     if (tab_ == Tab::Torque) {
         engine_.edit_active_tuning([&](DriftTuning& t) {
             switch (row) {
@@ -459,11 +597,6 @@ void UiMenu::handle_action_reset_item() {
                 default: break;
             }
         });
-    } else if (tab_ == Tab::Settings) {
-        if (row == 1)      engine_.set_menu_key({ 0xDD, MOD_CTRL });
-        else if (row == 2) engine_.set_toggle_key({ 0xDD, MOD_CTRL | MOD_SHIFT });
-        else if (row == 3) engine_.set_reload_key({ 0xDD, MOD_CTRL | MOD_ALT });
-        else if (row == 4) engine_.set_pad_menu_bind({ static_cast<uint16_t>(PAD_RB | PAD_DOWN) });
     }
 }
 
@@ -574,6 +707,8 @@ void UiMenu::on_key(uint32_t vk_code, int32_t down, uint32_t modifiers) {
             handle_tab_delta(+1);
         } else if (vk_code == 'R') {
             handle_action_reset_item();
+        } else if (vk_code == 'F') {
+            handle_toggle_ui_mode();
         }
     }
 }
@@ -781,6 +916,7 @@ void UiMenu::process_gamepad_state(double dt_seconds, uint64_t packed) {
         engine_.set_ui_open_hint(open_);
         prev_nav_dirs_ = static_cast<uint16_t>((cur | stick_d) & (kPadUp | kPadDown | kPadLeft | kPadRight));
         pad_repeat_t_ = 0.0;
+        wake_overlay();
         return;
     }
     if (!open_) {
@@ -795,36 +931,41 @@ void UiMenu::process_gamepad_state(double dt_seconds, uint64_t packed) {
     if (edge & kPadB) {
         if (capture_target_ != CaptureTarget::None) {
             capture_target_ = CaptureTarget::None;
+            wake_overlay();
             return;
         }
         open_ = false;
         open_atomic_.store(false, std::memory_order_relaxed);
         engine_.set_ui_open_hint(false);
+        wake_overlay();
         return;
     }
     if (capture_target_ != CaptureTarget::None) return;
 
-    if (edge & kPadLB)        handle_tab_delta(-1);
-    if (edge & kPadRB)        handle_tab_delta(+1);
-    if (nav_edge & kPadUp)    { handle_action_up(); pad_repeat_t_ = -0.25; }
-    if (nav_edge & kPadDown)  { handle_action_down(); pad_repeat_t_ = -0.25; }
-    if (nav_edge & kPadLeft)  { handle_action_adjust(-1, fine, coarse); pad_repeat_t_ = -0.25; }
-    if (nav_edge & kPadRight) { handle_action_adjust(+1, fine, coarse); pad_repeat_t_ = -0.25; }
-    if (edge & kPadA)         handle_action_accept();
-    if (edge & kPadX)         handle_action_reset_item();
+    bool did_action = false;
+    if (edge & kPadLB)        { handle_tab_delta(-1); did_action = true; }
+    if (edge & kPadRB)        { handle_tab_delta(+1); did_action = true; }
+    if (nav_edge & kPadUp)    { handle_action_up(); pad_repeat_t_ = -0.25; did_action = true; }
+    if (nav_edge & kPadDown)  { handle_action_down(); pad_repeat_t_ = -0.25; did_action = true; }
+    if (nav_edge & kPadLeft)  { handle_action_adjust(-1, fine, coarse); pad_repeat_t_ = -0.25; did_action = true; }
+    if (nav_edge & kPadRight) { handle_action_adjust(+1, fine, coarse); pad_repeat_t_ = -0.25; did_action = true; }
+    if (edge & kPadA)         { handle_action_accept(); did_action = true; }
+    if (edge & kPadX)         { handle_action_reset_item(); did_action = true; }
+    if (edge & kPadY)         { handle_toggle_ui_mode(); did_action = true; }
 
     if (nav_dirs != 0) {
         pad_repeat_t_ += dt_seconds;
         if (pad_repeat_t_ >= 0.055) {
             pad_repeat_t_ = 0.0;
-            if (nav_dirs & kPadLeft)  handle_action_adjust(-1, fine, coarse);
-            if (nav_dirs & kPadRight) handle_action_adjust(+1, fine, coarse);
-            if (nav_dirs & kPadUp)    handle_action_up();
-            if (nav_dirs & kPadDown)  handle_action_down();
+            if (nav_dirs & kPadLeft)  { handle_action_adjust(-1, fine, coarse); did_action = true; }
+            if (nav_dirs & kPadRight) { handle_action_adjust(+1, fine, coarse); did_action = true; }
+            if (nav_dirs & kPadUp)    { handle_action_up(); did_action = true; }
+            if (nav_dirs & kPadDown)  { handle_action_down(); did_action = true; }
         }
     } else {
         pad_repeat_t_ = 0.0;
     }
+    if (did_action) wake_overlay();
 }
 
 void UiMenu::tick_input(double dt_seconds) {
@@ -883,14 +1024,16 @@ void UiMenu::render(const vise_draw_api_v1* d) {
 
     bool is_open_local = false;
     Tab  tab_local = Tab::Profiles;
+    int  basic_tab_local = 0;
     int  sel_local = 0;
     int  cap_local = 0;
     if (open_fast) {
         std::lock_guard<std::mutex> lk(mtx_);
-        is_open_local = open_;
-        tab_local     = tab_;
-        sel_local     = selected_row_;
-        cap_local     = static_cast<int>(capture_target_);
+        is_open_local   = open_;
+        tab_local       = tab_;
+        basic_tab_local = basic_tab_;
+        sel_local       = selected_row_;
+        cap_local       = static_cast<int>(capture_target_);
     }
 
     UiTelemetrySnapshot snap = engine_.snapshot_for_ui();
@@ -956,9 +1099,9 @@ void UiMenu::render(const vise_draw_api_v1* d) {
 
     if (!is_open_local) return;
 
-    // 3. Sleek Compact Carbon Black Panel (460px wide, light refined typography)
+    // 3. Sleek Compact Carbon Black Panel (460px wide, dockable Top-Left or Top-Right)
     const float panel_w = 460.0f * sc;
-    const float panel_x = 28.0f * sc;
+    const float panel_x = snap.menu_pos_right ? (vw - panel_w - 28.0f * sc) : (28.0f * sc);
     const float panel_y = 42.0f * sc;
     const float hdr_h   = 58.0f * sc;
     const float tab_h   = 30.0f * sc;
@@ -966,13 +1109,18 @@ void UiMenu::render(const vise_draw_api_v1* d) {
     const float ftr_h   = 48.0f * sc;
     const int   max_vis = 12;
 
+    const bool adv_local = snap.advanced_mode;
     RowList rows;
-    build_rows(static_cast<int>(tab_local), snap, cap_local, rows);
+    if (adv_local) {
+        build_rows(static_cast<int>(tab_local), snap, cap_local, rows);
+    } else {
+        build_basic_rows(basic_tab_local, snap, cap_local, rows);
+    }
     int total_rows = rows.size();
 
     float body_h = 0.0f;
     int vis_rows = 0;
-    if (tab_local == Tab::LiveInfo) {
+    if (adv_local && tab_local == Tab::LiveInfo) {
         body_h = 330.0f * sc;
     } else {
         vis_rows = std::min(total_rows, max_vis);
@@ -998,8 +1146,16 @@ void UiMenu::render(const vise_draw_api_v1* d) {
     if (d->draw_rect_outline) {
         d->draw_rect_outline(d->ctx, vpx, vpy, 36.0f * sc, 17.0f * sc, ac.r, ac.g, ac.b, 0.60f, 4.0f * sc, 1.0f * sc);
     }
-    draw_txt(d, vpx + 18.0f * sc, vpy + 1.5f * sc, "v2.4", 10.2f * sc, VISE_TEXT_WEIGHT_SEMIBOLD, 1.0f, 1.0f, 1.0f, 0.96f, VISE_TEXT_ALIGN_CENTER);
-    draw_txt(d, vpx + 44.0f * sc, panel_y + 13.5f * sc, "by Bepsi", 11.2f * sc, VISE_TEXT_WEIGHT_REGULAR, 0.78f, 0.82f, 0.88f, 0.92f);
+    draw_txt(d, vpx + 18.0f * sc, vpy + 1.5f * sc, "v2.5", 10.2f * sc, VISE_TEXT_WEIGHT_SEMIBOLD, 1.0f, 1.0f, 1.0f, 0.96f, VISE_TEXT_ALIGN_CENTER);
+
+    float mpx = vpx + 41.0f * sc;
+    float mpw = adv_local ? 66.0f * sc : 46.0f * sc;
+    d->draw_rect(d->ctx, mpx, vpy, mpw, 17.0f * sc, 1.0f, 1.0f, 1.0f, 0.07f, 4.0f * sc);
+    if (d->draw_rect_outline) {
+        d->draw_rect_outline(d->ctx, mpx, vpy, mpw, 17.0f * sc, ac.r, ac.g, ac.b, 0.45f, 4.0f * sc, 1.0f * sc);
+    }
+    draw_txt(d, mpx + mpw * 0.5f, vpy + 1.5f * sc, adv_local ? "ADVANCED" : "BASIC", 9.6f * sc, VISE_TEXT_WEIGHT_SEMIBOLD, ac.r, ac.g, ac.b, 0.96f, VISE_TEXT_ALIGN_CENTER);
+    draw_txt(d, mpx + mpw + 7.0f * sc, panel_y + 13.5f * sc, "by Bepsi", 10.6f * sc, VISE_TEXT_WEIGHT_REGULAR, 0.78f, 0.82f, 0.88f, 0.92f);
 
     char badge[128];
     if (snap.in_vehicle) {
@@ -1026,26 +1182,42 @@ void UiMenu::render(const vise_draw_api_v1* d) {
         snap.controls_locked ? "CTRL LOCKED" : "LIVE MODE",
         10.2f * sc, VISE_TEXT_WEIGHT_SEMIBOLD, 1.0f, 1.0f, 1.0f, 0.95f, VISE_TEXT_ALIGN_CENTER);
 
-    // Tab bar (5 crisp tabs)
-    static const char* kTabNames[5] = { "PROFILES", "TORQUE", "GRIP", "TELEMETRY", "SETTINGS" };
+    // Tab bar (2 clean tabs in Basic Mode, 5 full tabs in Advanced Mode)
     const float tab_y = panel_y + hdr_h;
-    const float single_tw = panel_w / 5.0f;
     d->draw_rect(d->ctx, panel_x, tab_y, panel_w, tab_h, kDeepR, kDeepG, kDeepB, 0.88f, 0.0f);
-    for (int i = 0; i < 5; ++i) {
-        bool active = (i == static_cast<int>(tab_local));
-        float tx = panel_x + i * single_tw;
-        if (active) {
-            d->draw_rect(d->ctx, tx + 2.5f * sc, tab_y + 2.5f * sc, single_tw - 5.0f * sc, tab_h - 5.0f * sc, ac.r, ac.g, ac.b, 0.14f, 4.0f * sc);
-            d->draw_rect(d->ctx, tx + 8.0f * sc, tab_y + tab_h - 2.0f * sc, single_tw - 16.0f * sc, 2.0f * sc, ac.r, ac.g, ac.b, 0.98f, 1.0f * sc);
+    if (adv_local) {
+        static const char* kTabNames[5] = { "PROFILES", "TORQUE", "GRIP", "TELEMETRY", "SETTINGS" };
+        const float single_tw = panel_w / 5.0f;
+        for (int i = 0; i < 5; ++i) {
+            bool active = (i == static_cast<int>(tab_local));
+            float tx = panel_x + i * single_tw;
+            if (active) {
+                d->draw_rect(d->ctx, tx + 2.5f * sc, tab_y + 2.5f * sc, single_tw - 5.0f * sc, tab_h - 5.0f * sc, ac.r, ac.g, ac.b, 0.14f, 4.0f * sc);
+                d->draw_rect(d->ctx, tx + 8.0f * sc, tab_y + tab_h - 2.0f * sc, single_tw - 16.0f * sc, 2.0f * sc, ac.r, ac.g, ac.b, 0.98f, 1.0f * sc);
+            }
+            draw_txt(d, tx + single_tw * 0.5f, tab_y + 7.5f * sc, kTabNames[i], 10.8f * sc,
+                active ? VISE_TEXT_WEIGHT_SEMIBOLD : VISE_TEXT_WEIGHT_REGULAR,
+                1.0f, 1.0f, 1.0f, active ? 0.98f : 0.62f, VISE_TEXT_ALIGN_CENTER);
         }
-        draw_txt(d, tx + single_tw * 0.5f, tab_y + 7.5f * sc, kTabNames[i], 10.8f * sc,
-            active ? VISE_TEXT_WEIGHT_SEMIBOLD : VISE_TEXT_WEIGHT_REGULAR,
-            1.0f, 1.0f, 1.0f, active ? 0.98f : 0.62f, VISE_TEXT_ALIGN_CENTER);
+    } else {
+        static const char* kBasicTabNames[2] = { "QUICK DRIFT", "SETTINGS" };
+        const float single_tw = panel_w * 0.5f;
+        for (int i = 0; i < 2; ++i) {
+            bool active = (i == basic_tab_local);
+            float tx = panel_x + i * single_tw;
+            if (active) {
+                d->draw_rect(d->ctx, tx + 4.0f * sc, tab_y + 2.5f * sc, single_tw - 8.0f * sc, tab_h - 5.0f * sc, ac.r, ac.g, ac.b, 0.14f, 4.0f * sc);
+                d->draw_rect(d->ctx, tx + 14.0f * sc, tab_y + tab_h - 2.0f * sc, single_tw - 28.0f * sc, 2.0f * sc, ac.r, ac.g, ac.b, 0.98f, 1.0f * sc);
+            }
+            draw_txt(d, tx + single_tw * 0.5f, tab_y + 7.5f * sc, kBasicTabNames[i], 10.8f * sc,
+                active ? VISE_TEXT_WEIGHT_SEMIBOLD : VISE_TEXT_WEIGHT_REGULAR,
+                1.0f, 1.0f, 1.0f, active ? 0.98f : 0.62f, VISE_TEXT_ALIGN_CENTER);
+        }
     }
 
     const float body_y = tab_y + tab_h + 8.0f * sc;
 
-    if (tab_local == Tab::LiveInfo) {
+    if (adv_local && tab_local == Tab::LiveInfo) {
         auto draw_meter = [&](float y, const char* label, const char* val_str, float norm) {
             float rx = panel_x + 12.0f * sc;
             float rw = panel_w - 24.0f * sc;
@@ -1098,7 +1270,7 @@ void UiMenu::render(const vise_draw_api_v1* d) {
         const float cred_y = panel_y + panel_h - ftr_h - 62.0f * sc;
         d->draw_rect(d->ctx, panel_x + 12.0f * sc, cred_y, panel_w - 24.0f * sc, 54.0f * sc, 1.0f, 1.0f, 1.0f, 0.04f, 5.0f * sc);
         d->draw_rect(d->ctx, panel_x + 12.0f * sc, cred_y, 3.0f * sc, 54.0f * sc, ac.r, ac.g, ac.b, 0.96f, 1.5f * sc);
-        draw_txt(d, panel_x + 24.0f * sc, cred_y + 6.0f * sc, "VIInversePower v2.4.1  -  Created by Bepsi", 11.6f * sc, VISE_TEXT_WEIGHT_SEMIBOLD, 1.0f, 1.0f, 1.0f, 0.98f);
+        draw_txt(d, panel_x + 24.0f * sc, cred_y + 6.0f * sc, "VIInversePower v2.5.0  -  Created by Bepsi", 11.6f * sc, VISE_TEXT_WEIGHT_SEMIBOLD, 1.0f, 1.0f, 1.0f, 0.98f);
         draw_txt(d, panel_x + 24.0f * sc, cred_y + 22.5f * sc, "Independent GTA VI mod inspired by InversePower (Frame-Gen Safe).", 10.3f * sc, VISE_TEXT_WEIGHT_REGULAR, 0.78f, 0.82f, 0.88f, 0.92f);
         draw_txt(d, panel_x + 24.0f * sc, cred_y + 36.5f * sc, "Not affiliated with or endorsed by ikt or the original InversePower team.", 10.1f * sc, VISE_TEXT_WEIGHT_REGULAR, 0.78f, 0.82f, 0.88f, 0.92f);
     } else {
@@ -1175,7 +1347,8 @@ void UiMenu::render(const vise_draw_api_v1* d) {
                 draw_txt(d, bx + bw * 0.5f, by + 3.0f * sc, r.val_text, 10.8f * sc, VISE_TEXT_WEIGHT_SEMIBOLD,
                     1.0f, 1.0f, 1.0f, 0.98f, VISE_TEXT_ALIGN_CENTER);
             } else if (r.kind == RowDef::Kind::Cycle) {
-                if (tab_local == Tab::Settings && idx == 0) {
+                const bool on_settings_view = adv_local ? (tab_local == Tab::Settings) : (basic_tab_local == 1);
+                if (on_settings_view && idx == 2) {
                     float sw = 11.0f * sc;
                     d->draw_rect(d->ctx, rx + rw - 142.0f * sc, ry + 9.0f * sc, sw, sw, ac.r, ac.g, ac.b, 0.98f, 3.0f * sc);
                 }
@@ -1215,7 +1388,7 @@ void UiMenu::render(const vise_draw_api_v1* d) {
             11.0f * sc, VISE_TEXT_WEIGHT_REGULAR, 0.94f, 0.96f, 1.0f, 0.94f);
         char hint_line[160];
         std::snprintf(hint_line, sizeof(hint_line),
-            "Q/E Tabs  |  Arrows Edit  |  R Reset  |  %s / Esc Close",
+            "Q/E Tabs  |  Arrows Edit  |  F/Y Mode  |  R Reset  |  %s / Esc Close",
             format_hotkey(snap.menu_key).c_str());
         draw_txt(d, panel_x + 14.0f * sc, ftr_y + 26.0f * sc, hint_line, 10.2f * sc, VISE_TEXT_WEIGHT_REGULAR, 0.70f, 0.75f, 0.82f, 0.90f);
         return;

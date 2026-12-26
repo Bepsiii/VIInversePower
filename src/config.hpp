@@ -120,6 +120,10 @@ struct VehicleOverride {
 
 struct Config {
     bool          enabled             = true;
+    bool          advanced_mode       = false;
+    bool          menu_pos_right      = false;
+    int           last_tab            = 0;
+    int           last_basic_tab      = 0;
     DriftProfile  active_profile      = DriftProfile::Balanced;
     AccentColor   accent_color        = AccentColor::Cyan;
 

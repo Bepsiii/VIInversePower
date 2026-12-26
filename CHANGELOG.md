@@ -4,6 +4,21 @@ All notable changes to **VIInversePower** (by **Bepsi**) are documented in this 
 
 > Disclaimer: Independent GTA VI mod by Bepsi, inspired by InversePower. Not affiliated with or endorsed by ikt or the original InversePower team.
 
+## [2.5.0] - 2026-12-26
+
+### Added
+- **Basic & Advanced UI Modes (`F` Key / `Y` / `Triangle` / `SETTINGS`):**
+  - **Basic Mode (`QUICK DRIFT` | `SETTINGS`):** Clean single-screen tuner featuring Master ON/OFF, Drift Profile, Drift Power (Max Torque), Rear Grip (Min Friction), Handbrake Kick Boost, Mini Drift HUD, Save Car Override, Save INI, and **Switch to Advanced Mode**.
+  - **Advanced Mode (`PROFILES` | `TORQUE` | `GRIP` | `TELEMETRY` | `SETTINGS`):** Unlocks every torque curve, speed taper, grip modulation, stability assist, and real-time 4-bar drift telemetry tab.
+  - Instant one-tap switching via **`F`** (keyboard), **`Y` / `Triangle`** (controller), or `SETTINGS`, with a live `BASIC` / `ADVANCED` header badge.
+- **Menu Position Toggle (`Top-Left` | `Top-Right`):** Dock VIInversePower to either top corner of the screen live inside `SETTINGS` (`menu_position = left | right`).
+- **Full Last-Settings Persistence Across Restarts:** Automatically remembers and immediately flushes your last `ui_mode` (Basic/Advanced), `menu_position`, active tab, Master ON/OFF state, active drift profile, accent colour, Mini Drift HUD, Lock Controls, hotkeys, and controller bind in `VIInversePower.ini`.
+- **VISE `1.0+` One-Folder Package Support (`vise.mod.json`):** Release ZIPs now include a `vise.mod.v1` manifest at the archive root for drag-and-drop VISE Manager installation while remaining 100% compatible with `Install-VIInversePower.cmd` and manual `plugins\` installs.
+
+### Improved & Fixed
+- **Ultra-Low Idle Overlay CPU & Instant Gamepad Wake:** Added lock-free `needs_render()` fast-path in `ExternalOverlay` (skips all Win32 window queries and sleeps 160 ms when closed and Mini HUD is inactive), stack UTF-16 buffers for text drawing, and `<1 ms` gamepad wake callbacks.
+- **Fixed Accent Colour Swatch:** Fixed the `SETTINGS` accent colour preview swatch position for both Basic and Advanced modes.
+
 ## [2.4.1] - 2026-12-26
 
 ### Fixed

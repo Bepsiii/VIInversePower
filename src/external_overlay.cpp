@@ -377,6 +377,12 @@ struct OverlayRuntime {
     void render_if_needed() {
         if (!hwnd || !d2d_rt || !d2d_brush || !dw_factory || !menu) return;
 
+        // Lock-free idle fast-path: skip all Win32 foreground/client queries when closed & silent
+        if (!menu->needs_render()) {
+            hide_overlay();
+            return;
+        }
+
         HWND game_hwnd = find_foreground_game_window();
         if (!game_hwnd) {
             hide_overlay();
@@ -475,10 +481,19 @@ struct OverlayRuntime {
 
                 const char* utf8 = rec.text_arena.data() + c.text_off;
                 int ulen = static_cast<int>(c.text_len);
-                int wlen = MultiByteToWideChar(CP_UTF8, 0, utf8, ulen, nullptr, 0);
-                if (wlen <= 0) continue;
-                wbuf.resize(static_cast<size_t>(wlen));
-                MultiByteToWideChar(CP_UTF8, 0, utf8, ulen, wbuf.data(), wlen);
+                wchar_t stack_wbuf[256];
+                const wchar_t* wptr = stack_wbuf;
+                int wlen = 0;
+                if (ulen < 248) {
+                    wlen = MultiByteToWideChar(CP_UTF8, 0, utf8, ulen, stack_wbuf, 256);
+                }
+                if (wlen <= 0) {
+                    wlen = MultiByteToWideChar(CP_UTF8, 0, utf8, ulen, nullptr, 0);
+                    if (wlen <= 0) continue;
+                    wbuf.resize(static_cast<size_t>(wlen));
+                    MultiByteToWideChar(CP_UTF8, 0, utf8, ulen, wbuf.data(), wlen);
+                    wptr = wbuf.data();
+                }
 
                 d2d_brush->SetColor(D2D1::ColorF(c.r0, c.g0, c.b0, c.a0));
                 float ty = c.y - 1.5f;
@@ -491,7 +506,7 @@ struct OverlayRuntime {
                 } else {
                     trc = D2D1::RectF(c.x, ty, c.x + 2000.0f, ty + th);
                 }
-                d2d_rt->DrawText(wbuf.data(), static_cast<UINT32>(wlen), fmt, trc, d2d_brush);
+                d2d_rt->DrawText(wptr, static_cast<UINT32>(wlen), fmt, trc, d2d_brush);
             }
         }
 
@@ -721,8 +736,8 @@ void ExternalOverlay::thread_main() {
 
             rt.render_if_needed();
 
-            // Adaptive low-CPU cadence: ~30 Hz when visible (wakes in <1ms on key/wake), 80ms when hidden
-            DWORD wait_ms = rt.visible ? 32u : 80u;
+            // Adaptive ultra-low-CPU cadence: ~31 Hz when visible, ~6 Hz when idle (wakes in <1ms on key/pad/wake)
+            DWORD wait_ms = rt.visible ? 32u : 160u;
             MsgWaitForMultipleObjects(0, nullptr, FALSE, wait_ms, QS_ALLINPUT);
         }
 

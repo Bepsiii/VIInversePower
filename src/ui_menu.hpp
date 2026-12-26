@@ -19,8 +19,19 @@ public:
     void start_pad_thread();
     void shutdown();
 
+    void sync_from_engine();
+    void set_wake_callback(void (*fn)(void*), void* ctx) noexcept {
+        wake_fn_  = fn;
+        wake_ctx_ = ctx;
+    }
+
     void toggle_menu();
     bool is_open() const noexcept { return open_atomic_.load(std::memory_order_relaxed); }
+    bool needs_render() const noexcept {
+        return open_atomic_.load(std::memory_order_relaxed) ||
+               engine_.has_active_toast() ||
+               engine_.has_active_mini_hud();
+    }
 
     void on_key(uint32_t vk_code, int32_t down, uint32_t modifiers);
     void tick_input(double dt_seconds);
@@ -50,17 +61,24 @@ private:
     void handle_action_accept();
     void handle_action_reset_item();
     void handle_tab_delta(int delta);
+    void handle_toggle_ui_mode();
     int  current_tab_item_count() const;
 
     void pad_thread_main();
     void process_gamepad_state(double dt_seconds, uint64_t packed);
+    void wake_overlay() const noexcept {
+        if (wake_fn_) wake_fn_(wake_ctx_);
+    }
 
     InversePowerEngine& engine_;
+    void (*wake_fn_)(void*) = nullptr;
+    void*  wake_ctx_        = nullptr;
     mutable std::mutex  mtx_;
 
     bool              open_           = false;
     std::atomic<bool> open_atomic_{ false };
     Tab               tab_            = Tab::Profiles;
+    int               basic_tab_      = 0; // 0 = Quick Drift, 1 = Settings
     int               selected_row_      = 0;
     CaptureTarget     capture_target_    = CaptureTarget::None;
     bool              pad_capture_armed_ = false;

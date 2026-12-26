@@ -585,7 +585,7 @@ bool write_config_ini(const std::string& path, const Config& c) {
 
     const DriftTuning& t = c.custom_tuning;
 
-    out << "# VIInversePower v2.4.1 by Bepsi (GTA VI / VISE)\n";
+    out << "# VIInversePower v2.5.0 by Bepsi (GTA VI / VISE)\n";
     out << "# Independent GTA VI mod inspired by InversePower.\n";
     out << "# Not affiliated with or endorsed by ikt or the original InversePower team.\n";
     out << "#\n";
@@ -596,6 +596,13 @@ bool write_config_ini(const std::string& path, const Config& c) {
 
     out << "[general]\n";
     out << "enabled = " << (c.enabled ? "true" : "false") << "\n";
+    out << "# Menu mode: basic (Quick Drift) or advanced (all physics & telemetry tabs)\n";
+    out << "ui_mode = " << (c.advanced_mode ? "advanced" : "basic") << "\n";
+    out << "# Menu screen position: left (Top-Left) or right (Top-Right)\n";
+    out << "menu_position = " << (c.menu_pos_right ? "right" : "left") << "\n";
+    out << "# Last opened tab index (auto-saved across game restarts)\n";
+    out << "last_tab = " << c.last_tab << "\n";
+    out << "last_basic_tab = " << c.last_basic_tab << "\n";
     out << "# Built-in drift profile: balanced | street | drift | heavy | tight | custom\n";
     out << "profile = " << profile_ini_token(c.active_profile) << "\n";
     out << "# UI accent colour: cyan | magenta | amber | white | mint | red | blue | violet\n";
@@ -691,6 +698,7 @@ bool write_config_ini(const std::string& path, const Config& c) {
         }
     }
 
+    out.flush();
     return true;
 }
 
@@ -755,6 +763,22 @@ bool load_config_ini(const std::string& path, Config& out_cfg) {
         }
 
         if      (k == "enabled")             cfg.enabled             = parse_bool(v, cfg.enabled);
+        else if (k == "ui_mode") {
+            std::string lo = to_lower(v);
+            cfg.advanced_mode = (lo == "advanced" || lo == "1" || lo == "true");
+        }
+        else if (k == "menu_position") {
+            std::string lo = to_lower(v);
+            cfg.menu_pos_right = (lo == "right" || lo == "top_right" || lo == "1");
+        }
+        else if (k == "last_tab") {
+            int lt = std::atoi(v.c_str());
+            if (lt >= 0 && lt < 5) cfg.last_tab = lt;
+        }
+        else if (k == "last_basic_tab") {
+            int bt = std::atoi(v.c_str());
+            if (bt >= 0 && bt < 2) cfg.last_basic_tab = bt;
+        }
         else if (k == "profile")             cfg.active_profile      = parse_profile_name(v, cfg.active_profile);
         else if (k == "accent_color")        cfg.accent_color        = parse_accent_color(v, cfg.accent_color);
         else if (k == "menu_key" || k == "profile_key")

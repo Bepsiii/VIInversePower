@@ -15,10 +15,16 @@ All keyboard hotkeys **and the controller open/close bind** can be rebound live 
 | **`Ctrl + ]`** or **`RB / R1 + D-Pad Down`** | Open / Close VIInversePower Menu |
 | **`Ctrl + Shift + ]`** | Quick Toggle VIInversePower ON / OFF |
 | **`Ctrl + Alt + ]`** | Hot-reload `VIInversePower.ini` from disk |
+| **`F`** or **`Y` / `Triangle`** *(in menu)* | Switch between Basic (`QUICK DRIFT`) & Advanced Mode |
 
 ---
 
-## Features (v2.4.1)
+## Features (v2.5.0)
+
+- **Basic & Advanced UI Modes (`F` Key / `Y` / `Triangle` / `SETTINGS`):**
+  - **Basic Mode (`QUICK DRIFT` | `SETTINGS`):** Streamlined single-page drift tuner with Master ON/OFF, Drift Profile, Drift Power (Max Torque), Rear Grip (Min Friction), Handbrake Kick Boost, Mini Drift HUD, Save Car Override, Save INI, and **Switch to Advanced Mode**.
+  - **Advanced Mode (`PROFILES` | `TORQUE` | `GRIP` | `TELEMETRY` | `SETTINGS`):** Full torque curve, speed feedback, progressive grip, yaw spinout damping, live 4-bar telemetry, and full settings.
+  - **Full Last-Settings Persistence:** Automatically remembers your last UI mode (`Basic` / `Advanced`), menu position (`Top-Left` / `Top-Right`), last active tab, Master ON/OFF state, active drift profile, accent colour, hotkeys, and controller bind across game restarts.
 
 - **Overhauled Carbon Black UI (Mild Transparency + White Text + 8 Accent Colours):**
   - Sleek compact `460px` smoked carbon glass (`85%` opacity) with crisp white text, refined Regular/Semibold typography, and **8 live-switchable accent colours** (`Electric Cyan`, `Vice Magenta`, `Sunset Amber`, `Ice White`, `Emerald Mint`, `Crimson Red`, `Cobalt Blue`, `Royal Violet`) saved to `VIInversePower.ini`.
@@ -37,7 +43,7 @@ All keyboard hotkeys **and the controller open/close bind** can be rebound live 
 ## Requirements & Installation
 
 - **Grand Theft Auto VI** (`1.0.2.1`) with **VI Script Extender (VISE `0.9.8+`)** installed (works with **VODKA** or any runner with VISE).
-- **Automatic:** Run `Install-VIInversePower.cmd`.
+- **Automatic:** Run `Install-VIInversePower.cmd`, or drag-and-drop the ZIP into **VISE `1.0+` Manager** (`vise.mod.json` included).
 - **Manual:** Copy `VIInversePower.asi` and `VIInversePower.ini` into `<RunnerDir>\plugins\`.
 
 ---

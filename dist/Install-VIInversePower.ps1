@@ -8,7 +8,7 @@ $ErrorActionPreference = "Stop"
 
 Write-Host ""
 Write-Host "============================================================" -ForegroundColor Magenta
-Write-Host "  VIInversePower v1.0.0 Installer  |  Created by Bepsi" -ForegroundColor Cyan
+Write-Host "  VIInversePower v2.5.0 Installer  |  Created by Bepsi" -ForegroundColor Cyan
 Write-Host "  Dynamic Drift Torque Compensation for GTA VI (VISE)" -ForegroundColor White
 Write-Host "  Independent mod inspired by InversePower (not affiliated)" -ForegroundColor DarkGray
 Write-Host "============================================================" -ForegroundColor Magenta
@@ -87,5 +87,5 @@ if (-not (Test-Path $dstIni)) {
 Write-Host ""
 Write-Host "Installation complete!" -ForegroundColor Green
 Write-Host "  - Headless & Frame-Generation Safe (zero overlay hooks)" -ForegroundColor White
-Write-Host "  - Edit plugins\VIInversePower.ini anytime & press F9 in-game to hot-reload" -ForegroundColor White
-Write-Host "  - Press Ctrl + F9 in-game to toggle ON/OFF" -ForegroundColor White
+Write-Host "  - Press Ctrl + ] (or RB/R1 + D-Pad Down) to open the menu (F/Y switches Basic/Advanced)" -ForegroundColor White
+Write-Host "  - Press Ctrl + Shift + ] in-game to toggle ON/OFF" -ForegroundColor White
