@@ -1,7 +1,7 @@
 param(
     [switch]$Install,
     [switch]$Package,
-    [string]$Version = "2.5.0",
+    [string]$Version = "2.6.0",
     [string]$VodkaDir = ""
 )
 

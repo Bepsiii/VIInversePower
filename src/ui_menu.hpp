@@ -55,14 +55,34 @@ private:
         PadMenu = 4
     };
 
+    enum class Submenu : uint8_t {
+        None            = 0,
+        BasicDrift      = 1,
+        AdvProfBuilt    = 2,
+        AdvProfCar      = 3,
+        AdvTorquePower  = 4,
+        AdvTorqueAngle  = 5,
+        AdvTorqueSpeed  = 6,
+        AdvGripFric     = 7,
+        AdvGripKick     = 8,
+        AdvGripStab     = 9,
+        AdvGripFilters  = 10,
+        SettingsLook    = 11,
+        SettingsBinds   = 12,
+        SettingsBehav   = 13
+    };
+
     void handle_action_up();
     void handle_action_down();
     void handle_action_adjust(int dir, bool fine, bool coarse);
     void handle_action_accept();
+    void handle_action_back();
     void handle_action_reset_item();
     void handle_tab_delta(int delta);
     void handle_toggle_ui_mode();
-    int  current_tab_item_count() const;
+    void enter_submenu(Submenu sub);
+    void exit_submenu();
+    void clamp_selection_to_interactive();
 
     void pad_thread_main();
     void process_gamepad_state(double dt_seconds, uint64_t packed);
@@ -79,6 +99,8 @@ private:
     std::atomic<bool> open_atomic_{ false };
     Tab               tab_            = Tab::Profiles;
     int               basic_tab_      = 0; // 0 = Quick Drift, 1 = Settings
+    Submenu           submenu_        = Submenu::None;
+    int               parent_row_     = 0;
     int               selected_row_      = 0;
     CaptureTarget     capture_target_    = CaptureTarget::None;
     bool              pad_capture_armed_ = false;

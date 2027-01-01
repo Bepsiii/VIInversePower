@@ -176,6 +176,17 @@ bool InversePowerEngine::init(const vise_host_api_v1* host, const std::string& p
     host_        = host;
     config_path_ = plugin_dir + "\\VIInversePower.ini";
 
+    if (host_ && host_->abi_minor >= 2 && host_->target_image) {
+        vise_target_image_info_v1 img{};
+        img.size = sizeof(img);
+        if (host_->target_image(host_->ctx, &img) == VISE_OK && img.base_address != 0) {
+            target_image_base_ = img.base_address;
+        }
+    }
+    if (target_image_base_ == 0) {
+        target_image_base_ = reinterpret_cast<uint64_t>(GetModuleHandleW(nullptr));
+    }
+
     bool loaded = false;
     {
         std::lock_guard<std::mutex> lk(mtx_);
@@ -204,7 +215,7 @@ bool InversePowerEngine::init(const vise_host_api_v1* host, const std::string& p
             format_hotkey(cfg_.reload_key).c_str());
         log(VISE_LOG_INFO, buf);
     } else {
-        log(VISE_LOG_INFO, "Created default VIInversePower.ini (v2.5.0)");
+        log(VISE_LOG_INFO, "Created default VIInversePower.ini (v2.6.0)");
     }
 
     resolve_natives();

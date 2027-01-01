@@ -19,11 +19,13 @@ All keyboard hotkeys **and the controller open/close bind** can be rebound live 
 
 ---
 
-## Features (v2.5.0)
+## Features (v2.6.0)
 
-- **Basic & Advanced UI Modes (`F` Key / `Y` / `Triangle` / `SETTINGS`):**
-  - **Basic Mode (`QUICK DRIFT` | `SETTINGS`):** Streamlined single-page drift tuner with Master ON/OFF, Drift Profile, Drift Power (Max Torque), Rear Grip (Min Friction), Handbrake Kick Boost, Mini Drift HUD, Save Car Override, Save INI, and **Switch to Advanced Mode**.
-  - **Advanced Mode (`PROFILES` | `TORQUE` | `GRIP` | `TELEMETRY` | `SETTINGS`):** Full torque curve, speed feedback, progressive grip, yaw spinout damping, live 4-bar telemetry, and full settings.
+- **Basic & Advanced UI Modes + Tidy Subcategories (`F` Key / `Y` / `Triangle` / `SETTINGS`):**
+  - **Shared Design Language with VIStancer:** Clean drill-down subcategories (`>` folders with live value previews, breadcrumb bar, and inline section headers) — zero scrolling on every view (`Enter / Right / A` opens, `Backspace / Esc / B` returns).
+  - **Basic Mode (`QUICK DRIFT` | `SETTINGS`):** Master ON/OFF, Drift Profile, **`Drift Tuning >`** *(Max Torque, Rear Grip, Handbrake Kick)*, Mini Drift HUD, Save Car Override, Save INI, and **Switch to Advanced Mode**.
+  - **Advanced Mode (`PROFILES` | `TORQUE` | `GRIP` | `TELEMETRY` | `SETTINGS`):** Organized folders for Power & Torque Output, Slip Angle Curve, Speed Taper Feedback, Progressive Drift Friction, Handbrake / Clutch Kick, Stability & Spinout Assist, Safety Filters, live 4-bar telemetry, and full settings.
+  - **4-Layer Controller Support (Xbox, DualSense, DualSense Edge, DualShock 4 & Multi-Runner):** XInput + SDL3 + direct Windows HID Sony DualSense/DS4 (USB & Bluetooth) + `GameInput` IAT / `larp_hal.dll` fallback — dynamically loaded on a background thread with zero extra DLL imports.
   - **Full Last-Settings Persistence:** Automatically remembers your last UI mode (`Basic` / `Advanced`), menu position (`Top-Left` / `Top-Right`), last active tab, Master ON/OFF state, active drift profile, accent colour, hotkeys, and controller bind across game restarts.
 
 - **Overhauled Carbon Black UI (Mild Transparency + White Text + 8 Accent Colours):**

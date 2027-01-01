@@ -4,6 +4,14 @@ All notable changes to **VIInversePower** (by **Bepsi**) are documented in this 
 
 > Disclaimer: Independent GTA VI mod by Bepsi, inspired by InversePower. Not affiliated with or endorsed by ikt or the original InversePower team.
 
+## [2.6.0] - 2027-01-01
+
+### Added
+- **Unified Subcategory Menu Layout (Matching VIStancer v1.5.0):**
+  - Reorganized every tab in both Basic (`QUICK DRIFT`) and Advanced (`PROFILES`, `TORQUE`, `GRIP`, `SETTINGS`) modes into tidy drill-down subcategories (`>` folders with live value previews, `< TAB / Subcategory` breadcrumb bar, and inline section headers) — zero scrolling on every view, with **`Enter / Right / A`** to enter and **`Backspace / Esc / B`** to return.
+- **Native DualSense / DualSense Edge / DualShock 4 & Multi-Runner Controller Stack:**
+  - Upgraded the background gamepad poller to a 4-layer stack: **XInput** + **SDL3** (skipping `"VISE Virtual Controller"`) + **Direct Windows HID Sony Reader** (DualSense `0x0CE6`, DualSense Edge `0x0DF2`, DualShock 4 `0x05C4`/`0x09CC`/`0x0BA0` over both USB & Bluetooth, shared non-exclusive handle, zero static DLL imports) + **`GameInput` PE IAT / `larp_hal.dll` fallback** (safely skipped when `native_input.dll` is loaded).
+
 ## [2.5.0] - 2026-12-26
 
 ### Added

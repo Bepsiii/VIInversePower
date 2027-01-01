@@ -1,4 +1,5 @@
 #include "ui_menu.hpp"
+#include "pad_input.hpp"
 
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
@@ -14,21 +15,6 @@
 namespace invpower {
 
 namespace {
-
-struct RawXInputGamepad {
-    uint16_t wButtons;
-    uint8_t  bLeftTrigger;
-    uint8_t  bRightTrigger;
-    int16_t  sThumbLX;
-    int16_t  sThumbLY;
-    int16_t  sThumbRX;
-    int16_t  sThumbRY;
-};
-struct RawXInputState {
-    uint32_t         dwPacketNumber;
-    RawXInputGamepad Gamepad;
-};
-using FnXInputGetState = uint32_t (WINAPI*)(uint32_t dwUserIndex, RawXInputState* pState);
 
 constexpr uint16_t kPadUp    = PAD_UP;
 constexpr uint16_t kPadDown  = PAD_DOWN;
@@ -73,9 +59,64 @@ static bool matches_hotkey(HotkeyBinding b, uint32_t vk, uint32_t mods) noexcept
     return (vk == b.vk) && (vise_mods_to_mask(mods) == b.mods);
 }
 
+enum class RowId : uint16_t {
+    None = 0,
+    OpenSubmenu,
+
+    // Master & Profiles
+    MasterEnabled,
+    ActiveProfile,
+    PresetProfile,
+    SaveCarOverride,
+    ClearCarOverride,
+    SaveAllIni,
+
+    // Torque
+    MaxTorque,
+    MaxPowerPct,
+    AutoScaleTopSpeed,
+    MinAngle,
+    MaxAngle,
+    AngleExponent,
+    SpinoutCutoff,
+    SpeedFull,
+    SpeedZero,
+    MinSpeedFactor,
+
+    // Grip & Assist
+    DriftFrictionMin,
+    FrictionStartAngle,
+    ReduceGripAngle,
+    KickTorqueBonus,
+    KickFrictionDip,
+    KickDuration,
+    CountersteerBonus,
+    YawDampStrength,
+    YawDampStart,
+    RequireAllWheels,
+    DisableOnHandbrake,
+    AffectMotorcycles,
+
+    // Settings
+    UiMode,
+    MenuPosition,
+    AccentColor,
+    MenuHotkey,
+    ToggleHotkey,
+    ReloadHotkey,
+    PadMenuBind,
+    MiniHud,
+    LockControls,
+    DebugTelemetry,
+    ResetAllBinds,
+    ReloadIni,
+};
+
 struct RowDef {
-    enum class Kind { Slider, Toggle, Action, Cycle, Hotkey };
+    enum class Kind : uint8_t { Header, Submenu, Slider, Toggle, Action, Cycle, Hotkey };
     Kind        kind;
+    RowId       id;
+    int         arg;
     const char* label;
     const char* desc;
     float       val;
@@ -87,13 +128,39 @@ struct RowDef {
     bool        capturing;
 };
 
+static RowDef make_header(const char* title) {
+    RowDef r{};
+    r.kind  = RowDef::Kind::Header;
+    r.id    = RowId::None;
+    r.label = title;
+    r.desc  = "";
+    return r;
+}
+
+static RowDef make_submenu(int sub_id, const char* label, const char* desc, const char* preview) {
+    RowDef r{};
+    r.kind  = RowDef::Kind::Submenu;
+    r.id    = RowId::OpenSubmenu;
+    r.arg   = sub_id;
+    r.label = label;
+    r.desc  = desc;
+    if (preview && *preview) {
+        std::snprintf(r.val_text, sizeof(r.val_text), "%s  >", preview);
+    } else {
+        std::snprintf(r.val_text, sizeof(r.val_text), ">");
+    }
+    return r;
+}
+
 static RowDef make_row(
-    RowDef::Kind kind, const char* label, const char* desc,
+    RowDef::Kind kind, RowId id, const char* label, const char* desc,
     float val, float lo, float hi, float def_val,
-    const char* val_text, bool toggle_val, bool capturing = false)
+    const char* val_text, bool toggle_val, bool capturing = false, int arg = 0)
 {
     RowDef r{};
     r.kind       = kind;
+    r.id         = id;
+    r.arg        = arg;
     r.label      = label;
     r.desc       = desc;
     r.val        = val;
@@ -107,10 +174,10 @@ static RowDef make_row(
 }
 
 struct RowList {
-    RowDef items[20]{};
+    RowDef items[24]{};
     int    count = 0;
     void clear() noexcept { count = 0; }
-    void push_back(const RowDef& r) noexcept { if (count < 20) items[count++] = r; }
+    void push_back(const RowDef& r) noexcept { if (count < 24) items[count++] = r; }
     int size() const noexcept { return count; }
     const RowDef& operator[](int i) const noexcept { return items[i]; }
 };
@@ -145,105 +212,232 @@ static const char* fmt_f2(char (&b)[48], float v)  { std::snprintf(b, sizeof(b),
 static const char* fmt_sec(char (&b)[48], float v) { std::snprintf(b, sizeof(b), "%.2fs", v); return b; }
 static const char* fmt_rps(char (&b)[48], float v) { std::snprintf(b, sizeof(b), "%.2f r/s", v); return b; }
 
-static void build_rows(int tab_idx, const UiTelemetrySnapshot& snap, int capture_id, RowList& rows) {
+static bool is_settings_submenu(uint8_t sub) noexcept {
+    return sub == 11 || sub == 12 || sub == 13;
+}
+
+static const char* submenu_breadcrumb_name(uint8_t sub) noexcept {
+    switch (sub) {
+    case 1:  return "QUICK DRIFT  /  Drift Tuning";
+    case 2:  return "PROFILES  /  Built-in Drift Profiles";
+    case 3:  return "PROFILES  /  Car Override (This Model)";
+    case 4:  return "TORQUE  /  Power & Torque Output";
+    case 5:  return "TORQUE  /  Slip Angle Curve";
+    case 6:  return "TORQUE  /  Speed Taper Feedback";
+    case 7:  return "GRIP  /  Progressive Drift Friction";
+    case 8:  return "GRIP  /  Handbrake / Clutch Kick";
+    case 9:  return "GRIP  /  Stability & Spinout Assist";
+    case 10: return "GRIP  /  Safety & Vehicle Filters";
+    case 11: return "SETTINGS  /  Appearance & Layout";
+    case 12: return "SETTINGS  /  Keybinds & Controller";
+    case 13: return "SETTINGS  /  HUD, Controls & Config";
+    default: return "";
+    }
+}
+
+static void build_settings_view(uint8_t sub, const UiTelemetrySnapshot& snap, int capture_id, RowList& rows) {
     rows.clear();
-    const DriftTuning& t = snap.tuning;
-    char b[48];
+    if (sub == 0) {
+        char look_prev[48];
+        std::snprintf(look_prev, sizeof(look_prev), "%s | %s",
+            snap.advanced_mode ? "Adv" : "Basic", accent_info(snap.accent_color).name);
+        std::string bind_prev = format_hotkey(snap.menu_key);
+        rows.push_back(make_submenu(11, "Appearance & Layout", "Switch Basic/Advanced UI mode, corner position & accent colour", look_prev));
+        rows.push_back(make_submenu(12, "Keybinds & Controller", "Rebind menu, toggle, reload hotkeys & controller combo (DualSense / Xbox / HID)", bind_prev.c_str()));
+        rows.push_back(make_submenu(13, "HUD, Controls & Config", "Mini Drift HUD, control locking, debug logging & INI reload",
+            snap.lock_controls ? "Locked" : "Unlocked"));
+        return;
+    }
 
-    if (tab_idx == 0) { // PROFILES
-        char prof_val[48];
-        std::snprintf(prof_val, sizeof(prof_val), "< %s >", profile_name(snap.active_profile));
-        rows.push_back(make_row(RowDef::Kind::Toggle, "VIInversePower Enabled", "Master switch for drift torque & grip physics", 0, 0, 1, 1, snap.enabled ? "ON" : "OFF", snap.enabled));
-        rows.push_back(make_row(RowDef::Kind::Cycle,  "Active Drift Profile", "Left/Right or Enter to switch drift preset immediately", 0, 0, 5, 0, prof_val, false));
-        rows.push_back(make_row(RowDef::Kind::Action, "Balanced (Default)", "Smooth all-rounder: 3.20x torque, 0.78 grip, yaw assist", 0, 0, 0, 0, snap.active_profile == DriftProfile::Balanced ? "ACTIVE" : "APPLY", false));
-        rows.push_back(make_row(RowDef::Kind::Action, "Street / Classic", "Pure classic InversePower: stock grip, 2.35x torque", 0, 0, 0, 0, snap.active_profile == DriftProfile::Street ? "ACTIVE" : "APPLY", false));
-        rows.push_back(make_row(RowDef::Kind::Action, "Drift / Deep Angle", "Deep angle drift spec: 3.85x torque, 0.66 grip, strong kick", 0, 0, 0, 0, snap.active_profile == DriftProfile::Drift ? "ACTIVE" : "APPLY", false));
-        rows.push_back(make_row(RowDef::Kind::Action, "Heavy Sedan (Intruder)", "Heavy 4-door / muscle spec: 4.10x torque, 0.70 grip, stability", 0, 0, 0, 0, snap.active_profile == DriftProfile::Heavy ? "ACTIVE" : "APPLY", false));
-        rows.push_back(make_row(RowDef::Kind::Action, "Tight / Lot (Gymkhana)", "Low-speed lot & figure-8 drifting: 3.75x torque, 0.68 grip", 0, 0, 0, 0, snap.active_profile == DriftProfile::Tight ? "ACTIVE" : "APPLY", false));
-        rows.push_back(make_row(RowDef::Kind::Action, "Save Car Override (This Model)", "Persist current drift setup specifically for this vehicle model", 0, 0, 0, 0, snap.has_car_override ? "SAVED" : "SAVE", false));
-        rows.push_back(make_row(RowDef::Kind::Action, "Clear Car Override", "Remove saved per-vehicle override for this model", 0, 0, 0, 0, "CLEAR", false));
-        rows.push_back(make_row(RowDef::Kind::Action, "Save All Settings to INI", "Save active profile, sliders, accent & hotkeys to disk", 0, 0, 0, 0, "SAVE", false));
-    } else if (tab_idx == 1) { // TORQUE
-        rows.push_back(make_row(RowDef::Kind::Slider, "Max Torque Multiplier", "Peak wheel torque compensation (1.00x = stock)", t.max_torque_mult, 1.0f, 8.0f, 3.20f, fmt_x(b, t.max_torque_mult), false));
-        rows.push_back(make_row(RowDef::Kind::Slider, "Max Power Boost %", "Extra top-speed engine power during drift (0% = torque only)", t.max_power_boost_pct, 0.0f, 100.0f, 28.0f, fmt_pct(b, t.max_power_boost_pct), false));
-        rows.push_back(make_row(RowDef::Kind::Slider, "Deadzone Angle", "Minimum slide angle before compensation engages", t.min_angle_deg, 1.0f, 25.0f, 4.0f, fmt_deg(b, t.min_angle_deg), false));
-        rows.push_back(make_row(RowDef::Kind::Slider, "Full Boost Angle", "Slide angle reaching 100% torque compensation", t.max_angle_deg, 20.0f, 80.0f, 55.0f, fmt_deg(b, t.max_angle_deg), false));
-        rows.push_back(make_row(RowDef::Kind::Slider, "Entry Curve Exponent", "<1.0 = snappier entry, 1.0 = linear, >1.0 = gentler entry", t.angle_exponent, 0.45f, 2.50f, 0.85f, fmt_f2(b, t.angle_exponent), false));
-        rows.push_back(make_row(RowDef::Kind::Slider, "Spinout Cutoff Angle", "Tapers torque off smoothly past this angle", t.spinout_cutoff_deg, 55.0f, 90.0f, 78.0f, fmt_deg(b, t.spinout_cutoff_deg), false));
-        rows.push_back(make_row(RowDef::Kind::Slider, "Full Boost Speed", "Speed receiving 100% of configured torque boost", t.speed_full_kmh, 20.0f, 120.0f, 50.0f, fmt_kmh(b, t.speed_full_kmh), false));
-        rows.push_back(make_row(RowDef::Kind::Slider, "High-Speed Taper", "High speed where negative feedback tapers boost down", t.speed_zero_kmh, 80.0f, 300.0f, 185.0f, fmt_kmh(b, t.speed_zero_kmh), false));
-        rows.push_back(make_row(RowDef::Kind::Slider, "Min Speed Factor", "Residual boost kept at/above High-Speed Taper", t.min_speed_factor, 0.0f, 1.0f, 0.18f, fmt_p0(b, t.min_speed_factor), false));
-        rows.push_back(make_row(RowDef::Kind::Toggle, "Auto-Scale By Top Speed", "Give slower/heavier sedans slightly more torque than supercars", 0, 0, 1, 1, t.auto_scale_by_top_speed ? "ON" : "OFF", t.auto_scale_by_top_speed));
-    } else if (tab_idx == 2) { // GRIP
-        char fric_txt[48];
-        if (t.drift_friction_min >= 0.995f) std::snprintf(fric_txt, sizeof(fric_txt), "1.00 (STOCK)");
-        else std::snprintf(fric_txt, sizeof(fric_txt), "%.2f", t.drift_friction_min);
-        char red_txt[48];
-        if (t.reduce_grip_angle_deg < 0.5f) std::snprintf(red_txt, sizeof(red_txt), "OFF");
-        else std::snprintf(red_txt, sizeof(red_txt), "%.0f deg", t.reduce_grip_angle_deg);
-
-        rows.push_back(make_row(RowDef::Kind::Slider, "Drift Friction Min", "Progressive slip during drifts (1.00 = stock, lower = looser)", t.drift_friction_min, 0.40f, 1.00f, 0.78f, fric_txt, false));
-        rows.push_back(make_row(RowDef::Kind::Slider, "Friction Start Angle", "Slip angle where progressive grip softening begins", t.friction_start_angle_deg, 2.0f, 35.0f, 8.0f, fmt_deg(b, t.friction_start_angle_deg), false));
-        rows.push_back(make_row(RowDef::Kind::Slider, "Handbrake Kick Bonus", "Extra torque burst right after releasing handbrake", t.kick_torque_bonus, 0.0f, 3.0f, 0.85f, fmt_px(b, t.kick_torque_bonus), false));
-        rows.push_back(make_row(RowDef::Kind::Slider, "Handbrake Kick Grip Dip", "Brief extra friction softening right after handbrake tap", t.kick_friction_dip, 0.0f, 0.35f, 0.10f, fmt_f2(b, t.kick_friction_dip), false));
-        rows.push_back(make_row(RowDef::Kind::Slider, "Handbrake Kick Duration", "Decay length of the handbrake initiation surge", t.kick_duration_s, 0.0f, 1.50f, 0.55f, fmt_sec(b, t.kick_duration_s), false));
-        rows.push_back(make_row(RowDef::Kind::Slider, "Counter-Steer Bonus", "Extra torque stability while counter-steering into a slide", t.countersteer_bonus, 0.0f, 1.0f, 0.25f, fmt_p0(b, t.countersteer_bonus), false));
-        rows.push_back(make_row(RowDef::Kind::Slider, "Yaw Spinout Damping", "Cuts torque & restores grip if rear whips too fast", t.yaw_damping_strength, 0.0f, 1.0f, 0.75f, fmt_p0(b, t.yaw_damping_strength), false));
-        rows.push_back(make_row(RowDef::Kind::Slider, "Yaw Damping Start", "Yaw angular speed where spinout protection kicks in", t.yaw_damping_start_rps, 0.5f, 4.0f, 1.35f, fmt_rps(b, t.yaw_damping_start_rps), false));
-        rows.push_back(make_row(RowDef::Kind::Slider, "Hard Reduce-Grip Angle", "Optional binary low-grip assist above this angle (0 = OFF)", t.reduce_grip_angle_deg, 0.0f, 65.0f, 0.0f, red_txt, false));
-        rows.push_back(make_row(RowDef::Kind::Toggle, "Require All Wheels", "Never boost while airborne", 0, 0, 1, 1, t.require_all_wheels ? "ON" : "OFF", t.require_all_wheels));
-        rows.push_back(make_row(RowDef::Kind::Toggle, "Disable On Handbrake", "Pause torque boost while holding handbrake", 0, 0, 1, 0, t.disable_on_handbrake ? "ON" : "OFF", t.disable_on_handbrake));
-        rows.push_back(make_row(RowDef::Kind::Toggle, "Affect Motorcycles", "Apply drift compensation to bikes too", 0, 0, 1, 0, t.affect_motorcycles ? "ON" : "OFF", t.affect_motorcycles));
-    } else if (tab_idx == 4) { // SETTINGS
+    if (sub == 11) { // Appearance & Layout
         char mode_val[48];
         std::snprintf(mode_val, sizeof(mode_val), "< %s >", snap.advanced_mode ? "Advanced" : "Basic");
         char pos_val[48];
         std::snprintf(pos_val, sizeof(pos_val), "< %s >", snap.menu_pos_right ? "Top-Right" : "Top-Left");
         char acc_val[48];
         std::snprintf(acc_val, sizeof(acc_val), "< %s >", accent_info(snap.accent_color).name);
+        rows.push_back(make_row(RowDef::Kind::Cycle, RowId::UiMode, "UI Mode", "Switch between Basic (Quick Drift) and Advanced (full physics & telemetry)", 0, 0, 1, 0, mode_val, false));
+        rows.push_back(make_row(RowDef::Kind::Cycle, RowId::MenuPosition, "Menu Position", "Dock menu on Top-Left or Top-Right corner of the screen (auto-saved)", 0, 0, 1, 0, pos_val, false));
+        rows.push_back(make_row(RowDef::Kind::Cycle, RowId::AccentColor, "UI Accent Colour", "Left/Right or Enter to switch accent colour (auto-saved)", 0, 0, 7, 0, acc_val, false));
+    } else if (sub == 12) { // Keybinds & Controller
         std::string mk = (capture_id == 1) ? "PRESS ANY KEY..."   : format_hotkey(snap.menu_key);
         std::string tk = (capture_id == 2) ? "PRESS ANY KEY..."   : format_hotkey(snap.toggle_key);
         std::string rk = (capture_id == 3) ? "PRESS ANY KEY..."   : format_hotkey(snap.reload_key);
         std::string pb = (capture_id == 4) ? "PRESS PAD COMBO..." : format_pad_binding(snap.pad_menu_bind);
-
-        rows.push_back(make_row(RowDef::Kind::Cycle,  "UI Mode", "Switch between Basic (Quick Drift) and Advanced (full physics & telemetry)", 0, 0, 1, 0, mode_val, false));
-        rows.push_back(make_row(RowDef::Kind::Cycle,  "Menu Position", "Dock menu on Top-Left or Top-Right corner of the screen (auto-saved)", 0, 0, 1, 0, pos_val, false));
-        rows.push_back(make_row(RowDef::Kind::Cycle,  "UI Accent Colour", "Left/Right or Enter to change accent colour (auto-saved)", 0, 0, 7, 0, acc_val, false));
-        rows.push_back(make_row(RowDef::Kind::Hotkey, "Keyboard Menu Hotkey", "Enter then press ANY key or Ctrl/Shift/Alt combo (Esc cancels)", 0, 0, 0, 0, mk.c_str(), false, capture_id == 1));
-        rows.push_back(make_row(RowDef::Kind::Hotkey, "Quick Toggle ON / OFF Hotkey", "Enter then press ANY key or modifier combo (Esc cancels)", 0, 0, 0, 0, tk.c_str(), false, capture_id == 2));
-        rows.push_back(make_row(RowDef::Kind::Hotkey, "Reload INI Hotkey", "Enter then press ANY key or modifier combo (Esc cancels)", 0, 0, 0, 0, rk.c_str(), false, capture_id == 3));
-        rows.push_back(make_row(RowDef::Kind::Hotkey, "Controller Menu Bind", "Left/Right to cycle presets, or Enter/A to press any pad combo (Esc cancels)", 0, 0, 0, 0, pb.c_str(), false, capture_id == 4));
-        rows.push_back(make_row(RowDef::Kind::Toggle, "Mini Drift HUD (While Sliding)", "Show compact bottom-center angle/torque pill only while sliding", 0, 0, 1, 0, snap.mini_hud ? "ON" : "OFF", snap.mini_hud));
-        rows.push_back(make_row(RowDef::Kind::Toggle, "Lock Controls While Open", "Block driving/menus while open (keeps camera orbit 100% free)", 0, 0, 1, 1, snap.lock_controls ? "ON" : "OFF", snap.lock_controls));
-        rows.push_back(make_row(RowDef::Kind::Toggle, "Debug Telemetry in vise.log", "Log live angle, yaw, torque & friction every 0.5s while drifting", 0, 0, 1, 0, snap.debug_log_telemetry ? "ON" : "OFF", snap.debug_log_telemetry));
-        rows.push_back(make_row(RowDef::Kind::Action, "Reset All Binds to Defaults", "Restore Ctrl+], Ctrl+Shift+], Ctrl+Alt+] & RB+Down controller bind", 0, 0, 0, 0, "RESET", false));
-        rows.push_back(make_row(RowDef::Kind::Action, "Reload VIInversePower.ini", "Reload all settings & vehicle overrides from disk", 0, 0, 0, 0, "RELOAD", false));
+        rows.push_back(make_row(RowDef::Kind::Hotkey, RowId::MenuHotkey, "Menu Hotkey", "Enter then press ANY key or Ctrl/Shift/Alt combo (Esc cancels)", 0, 0, 0, 0, mk.c_str(), false, capture_id == 1));
+        rows.push_back(make_row(RowDef::Kind::Hotkey, RowId::ToggleHotkey, "Quick Toggle Hotkey", "Enter then press ANY key or modifier combo (Esc cancels)", 0, 0, 0, 0, tk.c_str(), false, capture_id == 2));
+        rows.push_back(make_row(RowDef::Kind::Hotkey, RowId::ReloadHotkey, "Reload INI Hotkey", "Enter then press ANY key or modifier combo (Esc cancels)", 0, 0, 0, 0, rk.c_str(), false, capture_id == 3));
+        rows.push_back(make_row(RowDef::Kind::Hotkey, RowId::PadMenuBind, "Controller Menu Bind", "Left/Right to cycle presets, or Enter/A to press any pad combo (Esc cancels)", 0, 0, 0, 0, pb.c_str(), false, capture_id == 4));
+        rows.push_back(make_row(RowDef::Kind::Action, RowId::ResetAllBinds, "Reset All Binds to Defaults", "Restore Ctrl+], Ctrl+Shift+], Ctrl+Alt+] & RB+Down controller bind", 0, 0, 0, 0, "RESET", false));
+    } else if (sub == 13) { // HUD, Controls & Config
+        rows.push_back(make_row(RowDef::Kind::Toggle, RowId::MiniHud, "Mini Drift HUD (While Sliding)", "Show compact bottom-center angle/torque pill only while sliding", 0, 0, 1, 0, snap.mini_hud ? "ON" : "OFF", snap.mini_hud));
+        rows.push_back(make_row(RowDef::Kind::Toggle, RowId::LockControls, "Lock Controls While Open", "Block driving/menus while open (keeps camera orbit 100% free)", 0, 0, 1, 1, snap.lock_controls ? "ON" : "OFF", snap.lock_controls));
+        rows.push_back(make_row(RowDef::Kind::Toggle, RowId::DebugTelemetry, "Debug Telemetry in vise.log", "Log live angle, yaw, torque & friction every 0.5s while drifting", 0, 0, 1, 0, snap.debug_log_telemetry ? "ON" : "OFF", snap.debug_log_telemetry));
+        rows.push_back(make_row(RowDef::Kind::Action, RowId::ReloadIni, "Reload VIInversePower.ini", "Reload all settings & vehicle overrides from disk", 0, 0, 0, 0, "RELOAD", false));
     }
 }
 
-static void build_basic_rows(int basic_tab, const UiTelemetrySnapshot& snap, int capture_id, RowList& rows) {
-    if (basic_tab == 1) {
-        build_rows(4, snap, capture_id, rows);
-        return;
-    }
+static void build_current_rows(
+    bool adv,
+    int tab_idx,
+    int basic_tab,
+    uint8_t sub,
+    const UiTelemetrySnapshot& snap,
+    int capture_id,
+    RowList& rows)
+{
     rows.clear();
     const DriftTuning& t = snap.tuning;
     char b[48];
-    char prof_val[48];
-    std::snprintf(prof_val, sizeof(prof_val), "< %s >", profile_name(snap.active_profile));
-    char fric_txt[48];
-    if (t.drift_friction_min >= 0.995f) std::snprintf(fric_txt, sizeof(fric_txt), "1.00 (STOCK)");
-    else std::snprintf(fric_txt, sizeof(fric_txt), "%.2f", t.drift_friction_min);
+    char prev[48];
 
-    rows.push_back(make_row(RowDef::Kind::Toggle, "InversePower Master", "Enable or disable dynamic drift torque compensation", 0, 0, 1, 1, snap.enabled ? "ON" : "OFF", snap.enabled));
-    rows.push_back(make_row(RowDef::Kind::Cycle,  "Drift Profile", profile_summary(snap.active_profile), 0, 0, 5, 0, prof_val, false));
-    rows.push_back(make_row(RowDef::Kind::Slider, "Drift Power (Max Torque)", "Peak wheel torque multiplier while sliding (1.00x = stock)", t.max_torque_mult, 1.0f, 8.0f, 3.20f, fmt_x(b, t.max_torque_mult), false));
-    rows.push_back(make_row(RowDef::Kind::Slider, "Rear Grip (Min Friction)", "Progressive slip in deep drift (1.00 = stock, lower = looser)", t.drift_friction_min, 0.40f, 1.00f, 0.78f, fric_txt, false));
-    rows.push_back(make_row(RowDef::Kind::Slider, "Handbrake Kick Boost", "Extra torque surge right after tapping handbrake", t.kick_torque_bonus, 0.0f, 3.0f, 0.85f, fmt_px(b, t.kick_torque_bonus), false));
-    rows.push_back(make_row(RowDef::Kind::Toggle, "Mini Drift HUD (While Sliding)", "Show compact live angle & torque readout only while drifting", 0, 0, 1, 0, snap.mini_hud ? "ON" : "OFF", snap.mini_hud));
-    rows.push_back(make_row(RowDef::Kind::Action, "Save Car Override (This Model)", "Persist current drift setup specifically for this vehicle model", 0, 0, 0, 0, snap.has_car_override ? "SAVED" : "SAVE", false));
-    rows.push_back(make_row(RowDef::Kind::Action, "Save All Settings to INI", "Save active profile, sliders, accent & hotkeys to disk", 0, 0, 0, 0, "SAVE", false));
-    rows.push_back(make_row(RowDef::Kind::Cycle,  "Switch to Advanced Mode", "Unlock all 5 tabs (Torque, Grip, Telemetry & Settings) or press F / Y", 0, 0, 1, 0, "< Basic >", false));
+    // Shared Settings tab (Basic tab 1 or Advanced tab 4)
+    if ((!adv && basic_tab == 1) || (adv && tab_idx == 4)) {
+        build_settings_view(sub, snap, capture_id, rows);
+        return;
+    }
+
+    // ==================== BASIC MODE (QUICK DRIFT) ====================
+    if (!adv) {
+        if (sub == 0) {
+            char prof_val[48];
+            std::snprintf(prof_val, sizeof(prof_val), "< %s >", profile_name(snap.active_profile));
+            if (t.drift_friction_min >= 0.995f) {
+                std::snprintf(prev, sizeof(prev), "%.2fx | Stock", t.max_torque_mult);
+            } else {
+                std::snprintf(prev, sizeof(prev), "%.2fx | %.2f", t.max_torque_mult, t.drift_friction_min);
+            }
+            rows.push_back(make_row(RowDef::Kind::Toggle, RowId::MasterEnabled, "InversePower Master", "Enable or disable dynamic drift torque compensation", 0, 0, 1, 1, snap.enabled ? "ON" : "OFF", snap.enabled));
+            rows.push_back(make_row(RowDef::Kind::Cycle, RowId::ActiveProfile, "Drift Profile", profile_summary(snap.active_profile), 0, 0, 5, 0, prof_val, false));
+            rows.push_back(make_submenu(1, "Drift Tuning", "Fine-tune max torque power, rear grip friction & handbrake kick boost", prev));
+            rows.push_back(make_row(RowDef::Kind::Toggle, RowId::MiniHud, "Mini Drift HUD (While Sliding)", "Show compact live angle & torque readout only while drifting", 0, 0, 1, 0, snap.mini_hud ? "ON" : "OFF", snap.mini_hud));
+            rows.push_back(make_row(RowDef::Kind::Action, RowId::SaveCarOverride, "Save Car Override (This Model)", "Persist current drift setup specifically for this vehicle model", 0, 0, 0, 0, snap.has_car_override ? "SAVED" : "SAVE", false));
+            rows.push_back(make_row(RowDef::Kind::Action, RowId::SaveAllIni, "Save All Settings to INI", "Save active profile, sliders, accent & hotkeys to disk", 0, 0, 0, 0, "SAVE", false));
+            rows.push_back(make_row(RowDef::Kind::Cycle, RowId::UiMode, "Switch to Advanced Mode", "Unlock all 5 tabs (Torque, Grip, Telemetry & Settings) or press F / Y", 0, 0, 1, 0, "< Basic >", false));
+        } else if (sub == 1) { // Basic Drift Tuning
+            char fric_txt[48];
+            if (t.drift_friction_min >= 0.995f) std::snprintf(fric_txt, sizeof(fric_txt), "1.00 (STOCK)");
+            else std::snprintf(fric_txt, sizeof(fric_txt), "%.2f", t.drift_friction_min);
+            rows.push_back(make_header("QUICK DRIFT TUNING"));
+            rows.push_back(make_row(RowDef::Kind::Slider, RowId::MaxTorque, "Drift Power (Max Torque)", "Peak wheel torque multiplier while sliding (1.00x = stock)", t.max_torque_mult, 1.0f, 8.0f, 3.20f, fmt_x(b, t.max_torque_mult), false));
+            rows.push_back(make_row(RowDef::Kind::Slider, RowId::DriftFrictionMin, "Rear Grip (Min Friction)", "Progressive slip in deep drift (1.00 = stock, lower = looser)", t.drift_friction_min, 0.40f, 1.00f, 0.78f, fric_txt, false));
+            rows.push_back(make_row(RowDef::Kind::Slider, RowId::KickTorqueBonus, "Handbrake Kick Boost", "Extra torque surge right after tapping handbrake", t.kick_torque_bonus, 0.0f, 3.0f, 0.85f, fmt_px(b, t.kick_torque_bonus), false));
+        }
+        return;
+    }
+
+    // ==================== ADVANCED MODE ====================
+    if (tab_idx == 0) { // PROFILES
+        if (sub == 0) {
+            char prof_val[48];
+            std::snprintf(prof_val, sizeof(prof_val), "< %s >", profile_name(snap.active_profile));
+            rows.push_back(make_row(RowDef::Kind::Toggle, RowId::MasterEnabled, "VIInversePower Enabled", "Master switch for drift torque & grip physics", 0, 0, 1, 1, snap.enabled ? "ON" : "OFF", snap.enabled));
+            rows.push_back(make_row(RowDef::Kind::Cycle, RowId::ActiveProfile, "Active Drift Profile", "Left/Right or Enter to switch drift preset immediately", 0, 0, 5, 0, prof_val, false));
+            rows.push_back(make_submenu(2, "Built-in Drift Profiles", "Balanced, Street/Classic, Drift/Deep Angle, Heavy Sedan & Tight/Lot", profile_name(snap.active_profile)));
+            rows.push_back(make_submenu(3, "Car Override (This Model)", "Save or clear a custom drift setup tied to this vehicle model", snap.has_car_override ? "SAVED" : "None"));
+            rows.push_back(make_row(RowDef::Kind::Action, RowId::SaveAllIni, "Save All Settings to INI", "Save active profile, sliders, accent & hotkeys to disk", 0, 0, 0, 0, "SAVE", false));
+        } else if (sub == 2) { // Built-in Drift Profiles
+            rows.push_back(make_row(RowDef::Kind::Action, RowId::PresetProfile, "Balanced (Default)", "Smooth all-rounder: 3.20x torque, 0.78 grip, yaw assist", 0, 0, 0, 0, snap.active_profile == DriftProfile::Balanced ? "ACTIVE" : "APPLY", false, false, static_cast<int>(DriftProfile::Balanced)));
+            rows.push_back(make_row(RowDef::Kind::Action, RowId::PresetProfile, "Street / Classic", "Pure classic InversePower: stock grip, 2.35x torque", 0, 0, 0, 0, snap.active_profile == DriftProfile::Street ? "ACTIVE" : "APPLY", false, false, static_cast<int>(DriftProfile::Street)));
+            rows.push_back(make_row(RowDef::Kind::Action, RowId::PresetProfile, "Drift / Deep Angle", "Deep angle drift spec: 3.85x torque, 0.66 grip, strong kick", 0, 0, 0, 0, snap.active_profile == DriftProfile::Drift ? "ACTIVE" : "APPLY", false, false, static_cast<int>(DriftProfile::Drift)));
+            rows.push_back(make_row(RowDef::Kind::Action, RowId::PresetProfile, "Heavy Sedan (Intruder)", "Heavy 4-door / muscle spec: 4.10x torque, 0.70 grip, stability", 0, 0, 0, 0, snap.active_profile == DriftProfile::Heavy ? "ACTIVE" : "APPLY", false, false, static_cast<int>(DriftProfile::Heavy)));
+            rows.push_back(make_row(RowDef::Kind::Action, RowId::PresetProfile, "Tight / Lot (Gymkhana)", "Low-speed lot & figure-8 drifting: 3.75x torque, 0.68 grip", 0, 0, 0, 0, snap.active_profile == DriftProfile::Tight ? "ACTIVE" : "APPLY", false, false, static_cast<int>(DriftProfile::Tight)));
+        } else if (sub == 3) { // Car Override
+            rows.push_back(make_row(RowDef::Kind::Action, RowId::SaveCarOverride, "Save Car Override (This Model)", "Persist current drift setup specifically for this vehicle model", 0, 0, 0, 0, snap.has_car_override ? "OVERWRITE" : "SAVE", false));
+            rows.push_back(make_row(RowDef::Kind::Action, RowId::ClearCarOverride, "Clear Car Override", "Remove saved per-vehicle override for this model", 0, 0, 0, 0, snap.has_car_override ? "CLEAR" : "NONE", false));
+        }
+    } else if (tab_idx == 1) { // TORQUE
+        if (sub == 0) {
+            std::snprintf(prev, sizeof(prev), "%.2fx | +%.0f%%", t.max_torque_mult, t.max_power_boost_pct);
+            std::string pwr_prev(prev);
+            std::snprintf(prev, sizeof(prev), "%.0f - %.0f deg", t.min_angle_deg, t.max_angle_deg);
+            std::string ang_prev(prev);
+            std::snprintf(prev, sizeof(prev), "%.0f - %.0f km/h", t.speed_full_kmh, t.speed_zero_kmh);
+            std::string spd_prev(prev);
+
+            rows.push_back(make_submenu(4, "Power & Torque Output", "Max torque multiplier, engine power boost & auto top-speed scaling", pwr_prev.c_str()));
+            rows.push_back(make_submenu(5, "Slip Angle Curve", "Deadzone angle, full boost angle, curve exponent & spinout cutoff", ang_prev.c_str()));
+            rows.push_back(make_submenu(6, "Speed Taper Feedback", "Full boost speed, high-speed negative feedback taper & min factor", spd_prev.c_str()));
+        } else if (sub == 4) { // Power & Torque Output
+            rows.push_back(make_header("TORQUE & ENGINE BOOST"));
+            rows.push_back(make_row(RowDef::Kind::Slider, RowId::MaxTorque, "Max Torque Multiplier", "Peak wheel torque compensation (1.00x = stock)", t.max_torque_mult, 1.0f, 8.0f, 3.20f, fmt_x(b, t.max_torque_mult), false));
+            rows.push_back(make_row(RowDef::Kind::Slider, RowId::MaxPowerPct, "Max Power Boost %", "Extra top-speed engine power during drift (0% = torque only)", t.max_power_boost_pct, 0.0f, 100.0f, 28.0f, fmt_pct(b, t.max_power_boost_pct), false));
+            rows.push_back(make_row(RowDef::Kind::Toggle, RowId::AutoScaleTopSpeed, "Auto-Scale By Top Speed", "Give slower/heavier sedans slightly more torque than supercars", 0, 0, 1, 1, t.auto_scale_by_top_speed ? "ON" : "OFF", t.auto_scale_by_top_speed));
+        } else if (sub == 5) { // Slip Angle Curve
+            rows.push_back(make_header("DRIFT ANGLE RESPONSE"));
+            rows.push_back(make_row(RowDef::Kind::Slider, RowId::MinAngle, "Deadzone Angle", "Minimum slide angle before compensation engages", t.min_angle_deg, 1.0f, 25.0f, 4.0f, fmt_deg(b, t.min_angle_deg), false));
+            rows.push_back(make_row(RowDef::Kind::Slider, RowId::MaxAngle, "Full Boost Angle", "Slide angle reaching 100% torque compensation", t.max_angle_deg, 20.0f, 80.0f, 55.0f, fmt_deg(b, t.max_angle_deg), false));
+            rows.push_back(make_row(RowDef::Kind::Slider, RowId::AngleExponent, "Entry Curve Exponent", "<1.0 = snappier entry, 1.0 = linear, >1.0 = gentler entry", t.angle_exponent, 0.45f, 2.50f, 0.85f, fmt_f2(b, t.angle_exponent), false));
+            rows.push_back(make_row(RowDef::Kind::Slider, RowId::SpinoutCutoff, "Spinout Cutoff Angle", "Tapers torque off smoothly past this angle", t.spinout_cutoff_deg, 55.0f, 90.0f, 78.0f, fmt_deg(b, t.spinout_cutoff_deg), false));
+        } else if (sub == 6) { // Speed Taper Feedback
+            rows.push_back(make_header("SPEED FEEDBACK TAPER"));
+            rows.push_back(make_row(RowDef::Kind::Slider, RowId::SpeedFull, "Full Boost Speed", "Speed receiving 100% of configured torque boost", t.speed_full_kmh, 20.0f, 120.0f, 50.0f, fmt_kmh(b, t.speed_full_kmh), false));
+            rows.push_back(make_row(RowDef::Kind::Slider, RowId::SpeedZero, "High-Speed Taper", "High speed where negative feedback tapers boost down", t.speed_zero_kmh, 80.0f, 300.0f, 185.0f, fmt_kmh(b, t.speed_zero_kmh), false));
+            rows.push_back(make_row(RowDef::Kind::Slider, RowId::MinSpeedFactor, "Min Speed Factor", "Residual boost kept at/above High-Speed Taper", t.min_speed_factor, 0.0f, 1.0f, 0.18f, fmt_p0(b, t.min_speed_factor), false));
+        }
+    } else if (tab_idx == 2) { // GRIP
+        if (sub == 0) {
+            if (t.drift_friction_min >= 0.995f) std::snprintf(prev, sizeof(prev), "Stock");
+            else std::snprintf(prev, sizeof(prev), "%.2f grip", t.drift_friction_min);
+            std::string fric_prev(prev);
+
+            std::snprintf(prev, sizeof(prev), "+%.2fx | %.2fs", t.kick_torque_bonus, t.kick_duration_s);
+            std::string kick_prev(prev);
+
+            std::snprintf(prev, sizeof(prev), "CS %.0f%% | %.0f%%", t.countersteer_bonus * 100.0f, t.yaw_damping_strength * 100.0f);
+            std::string stab_prev(prev);
+
+            rows.push_back(make_submenu(7, "Progressive Drift Friction", "Drift friction minimum, start angle & optional hard reduce-grip", fric_prev.c_str()));
+            rows.push_back(make_submenu(8, "Handbrake / Clutch Kick", "Initiation torque surge, brief grip dip & decay duration", kick_prev.c_str()));
+            rows.push_back(make_submenu(9, "Stability & Spinout Assist", "Counter-steer stability bonus & yaw-rate spinout damping", stab_prev.c_str()));
+            rows.push_back(make_submenu(10, "Safety & Vehicle Filters", "All-wheels check, handbrake pause & motorcycle toggle",
+                t.require_all_wheels ? "4W Check" : "Custom"));
+        } else if (sub == 7) { // Progressive Drift Friction
+            char fric_txt[48];
+            if (t.drift_friction_min >= 0.995f) std::snprintf(fric_txt, sizeof(fric_txt), "1.00 (STOCK)");
+            else std::snprintf(fric_txt, sizeof(fric_txt), "%.2f", t.drift_friction_min);
+            char red_txt[48];
+            if (t.reduce_grip_angle_deg < 0.5f) std::snprintf(red_txt, sizeof(red_txt), "OFF");
+            else std::snprintf(red_txt, sizeof(red_txt), "%.0f deg", t.reduce_grip_angle_deg);
+
+            rows.push_back(make_header("PROGRESSIVE GRIP MODULATION"));
+            rows.push_back(make_row(RowDef::Kind::Slider, RowId::DriftFrictionMin, "Drift Friction Min", "Progressive slip during drifts (1.00 = stock, lower = looser)", t.drift_friction_min, 0.40f, 1.00f, 0.78f, fric_txt, false));
+            rows.push_back(make_row(RowDef::Kind::Slider, RowId::FrictionStartAngle, "Friction Start Angle", "Slip angle where progressive grip softening begins", t.friction_start_angle_deg, 2.0f, 35.0f, 8.0f, fmt_deg(b, t.friction_start_angle_deg), false));
+            rows.push_back(make_row(RowDef::Kind::Slider, RowId::ReduceGripAngle, "Hard Reduce-Grip Angle", "Optional binary low-grip assist above this angle (0 = OFF)", t.reduce_grip_angle_deg, 0.0f, 65.0f, 0.0f, red_txt, false));
+        } else if (sub == 8) { // Handbrake / Clutch Kick
+            rows.push_back(make_header("HANDBRAKE INITIATION SURGE"));
+            rows.push_back(make_row(RowDef::Kind::Slider, RowId::KickTorqueBonus, "Handbrake Kick Bonus", "Extra torque burst right after releasing handbrake", t.kick_torque_bonus, 0.0f, 3.0f, 0.85f, fmt_px(b, t.kick_torque_bonus), false));
+            rows.push_back(make_row(RowDef::Kind::Slider, RowId::KickFrictionDip, "Handbrake Kick Grip Dip", "Brief extra friction softening right after handbrake tap", t.kick_friction_dip, 0.0f, 0.35f, 0.10f, fmt_f2(b, t.kick_friction_dip), false));
+            rows.push_back(make_row(RowDef::Kind::Slider, RowId::KickDuration, "Handbrake Kick Duration", "Decay length of the handbrake initiation surge", t.kick_duration_s, 0.0f, 1.50f, 0.55f, fmt_sec(b, t.kick_duration_s), false));
+        } else if (sub == 9) { // Stability & Spinout Assist
+            rows.push_back(make_header("COUNTER-STEER & YAW PROTECTION"));
+            rows.push_back(make_row(RowDef::Kind::Slider, RowId::CountersteerBonus, "Counter-Steer Bonus", "Extra torque stability while counter-steering into a slide", t.countersteer_bonus, 0.0f, 1.0f, 0.25f, fmt_p0(b, t.countersteer_bonus), false));
+            rows.push_back(make_row(RowDef::Kind::Slider, RowId::YawDampStrength, "Yaw Spinout Damping", "Cuts torque & restores grip if rear whips too fast", t.yaw_damping_strength, 0.0f, 1.0f, 0.75f, fmt_p0(b, t.yaw_damping_strength), false));
+            rows.push_back(make_row(RowDef::Kind::Slider, RowId::YawDampStart, "Yaw Damping Start", "Yaw angular speed where spinout protection kicks in", t.yaw_damping_start_rps, 0.5f, 4.0f, 1.35f, fmt_rps(b, t.yaw_damping_start_rps), false));
+        } else if (sub == 10) { // Safety & Vehicle Filters
+            rows.push_back(make_header("ACTIVATION FILTERS"));
+            rows.push_back(make_row(RowDef::Kind::Toggle, RowId::RequireAllWheels, "Require All Wheels", "Never boost while airborne", 0, 0, 1, 1, t.require_all_wheels ? "ON" : "OFF", t.require_all_wheels));
+            rows.push_back(make_row(RowDef::Kind::Toggle, RowId::DisableOnHandbrake, "Disable On Handbrake", "Pause torque boost while holding handbrake", 0, 0, 1, 0, t.disable_on_handbrake ? "ON" : "OFF", t.disable_on_handbrake));
+            rows.push_back(make_row(RowDef::Kind::Toggle, RowId::AffectMotorcycles, "Affect Motorcycles", "Apply drift compensation to bikes too", 0, 0, 1, 0, t.affect_motorcycles ? "ON" : "OFF", t.affect_motorcycles));
+        }
+    }
+}
+
+static int first_interactive_row(const RowList& rows) noexcept {
+    for (int i = 0; i < rows.size(); ++i) {
+        if (rows[i].kind != RowDef::Kind::Header) return i;
+    }
+    return 0;
+}
+
+static int step_interactive_row(const RowList& rows, int cur, int dir) noexcept {
+    const int n = rows.size();
+    if (n <= 0) return 0;
+    for (int tries = 0; tries < n; ++tries) {
+        cur = (cur + dir + n) % n;
+        if (rows[cur].kind != RowDef::Kind::Header) return cur;
+    }
+    return 0;
 }
 
 } // namespace
@@ -287,6 +481,8 @@ void UiMenu::sync_from_engine() {
     if (bt >= 0 && bt < 2) {
         basic_tab_ = bt;
     }
+    submenu_      = Submenu::None;
+    parent_row_   = 0;
     selected_row_ = 0;
 }
 
@@ -304,18 +500,50 @@ void UiMenu::toggle_menu() {
     wake_overlay();
 }
 
-int UiMenu::current_tab_item_count() const {
-    if (!engine_.advanced_mode()) {
-        return (basic_tab_ == 0) ? 9 : 12;
+void UiMenu::clamp_selection_to_interactive() {
+    UiTelemetrySnapshot snap = engine_.snapshot_for_ui();
+    RowList rows;
+    build_current_rows(snap.advanced_mode, static_cast<int>(tab_), basic_tab_,
+        static_cast<uint8_t>(submenu_), snap, static_cast<int>(capture_target_), rows);
+    if (rows.size() <= 0) {
+        selected_row_ = 0;
+        return;
     }
-    switch (tab_) {
-        case Tab::Profiles: return 10;
-        case Tab::Torque:   return 10;
-        case Tab::Grip:     return 12;
-        case Tab::LiveInfo: return 0;
-        case Tab::Settings: return 12;
-        default:            return 0;
+    if (selected_row_ < 0 || selected_row_ >= rows.size() || rows[selected_row_].kind == RowDef::Kind::Header) {
+        selected_row_ = first_interactive_row(rows);
     }
+}
+
+void UiMenu::enter_submenu(Submenu sub) {
+    parent_row_   = selected_row_;
+    submenu_      = sub;
+    selected_row_ = 0;
+    clamp_selection_to_interactive();
+}
+
+void UiMenu::exit_submenu() {
+    submenu_      = Submenu::None;
+    selected_row_ = parent_row_;
+    clamp_selection_to_interactive();
+}
+
+void UiMenu::handle_action_back() {
+    if (capture_target_ != CaptureTarget::None) {
+        bool was_pad = (capture_target_ == CaptureTarget::PadMenu);
+        capture_target_    = CaptureTarget::None;
+        pad_capture_armed_ = false;
+        pad_capture_peak_  = 0;
+        engine_.push_toast(was_pad ? "Controller bind capture cancelled" : "Hotkey capture cancelled", 1.8);
+        return;
+    }
+    if (submenu_ != Submenu::None) {
+        exit_submenu();
+        return;
+    }
+    open_ = false;
+    open_atomic_.store(false, std::memory_order_relaxed);
+    engine_.set_ui_open_hint(false);
+    held_left_ = held_right_ = held_up_ = held_down_ = false;
 }
 
 void UiMenu::handle_toggle_ui_mode() {
@@ -324,31 +552,46 @@ void UiMenu::handle_toggle_ui_mode() {
     pad_capture_peak_  = 0;
     bool next_adv = !engine_.advanced_mode();
     engine_.set_advanced_mode(next_adv);
+
+    const bool stay_in_settings_sub = is_settings_submenu(static_cast<uint8_t>(submenu_));
     if (next_adv) {
-        tab_ = (basic_tab_ == 1) ? Tab::Settings : Tab::Profiles;
+        tab_ = (basic_tab_ == 1 || stay_in_settings_sub) ? Tab::Settings : Tab::Profiles;
     } else {
-        basic_tab_ = (tab_ == Tab::Settings) ? 1 : 0;
+        basic_tab_ = (tab_ == Tab::Settings || stay_in_settings_sub) ? 1 : 0;
     }
     engine_.set_last_tabs(static_cast<int>(tab_), basic_tab_);
-    selected_row_ = 0;
+    if (!stay_in_settings_sub) {
+        submenu_      = Submenu::None;
+        parent_row_   = 0;
+        selected_row_ = 0;
+    }
+    clamp_selection_to_interactive();
 }
 
 void UiMenu::handle_action_up() {
-    int n = current_tab_item_count();
-    if (n <= 0) return;
-    selected_row_ = (selected_row_ - 1 + n) % n;
+    UiTelemetrySnapshot snap = engine_.snapshot_for_ui();
+    RowList rows;
+    build_current_rows(snap.advanced_mode, static_cast<int>(tab_), basic_tab_,
+        static_cast<uint8_t>(submenu_), snap, static_cast<int>(capture_target_), rows);
+    if (rows.size() <= 0) return;
+    selected_row_ = step_interactive_row(rows, selected_row_, -1);
 }
 
 void UiMenu::handle_action_down() {
-    int n = current_tab_item_count();
-    if (n <= 0) return;
-    selected_row_ = (selected_row_ + 1) % n;
+    UiTelemetrySnapshot snap = engine_.snapshot_for_ui();
+    RowList rows;
+    build_current_rows(snap.advanced_mode, static_cast<int>(tab_), basic_tab_,
+        static_cast<uint8_t>(submenu_), snap, static_cast<int>(capture_target_), rows);
+    if (rows.size() <= 0) return;
+    selected_row_ = step_interactive_row(rows, selected_row_, +1);
 }
 
 void UiMenu::handle_tab_delta(int delta) {
     capture_target_    = CaptureTarget::None;
     pad_capture_armed_ = false;
     pad_capture_peak_  = 0;
+    submenu_           = Submenu::None;
+    parent_row_        = 0;
     if (!engine_.advanced_mode()) {
         basic_tab_ = (basic_tab_ + delta + 2) % 2;
         engine_.set_last_tabs(static_cast<int>(tab_), basic_tab_);
@@ -358,246 +601,175 @@ void UiMenu::handle_tab_delta(int delta) {
     int t = (static_cast<int>(tab_) + delta + static_cast<int>(Tab::Count)) % static_cast<int>(Tab::Count);
     tab_ = static_cast<Tab>(t);
     engine_.set_last_tabs(static_cast<int>(tab_), basic_tab_);
-    int n = current_tab_item_count();
-    if (n <= 0) selected_row_ = 0;
-    else if (selected_row_ >= n) selected_row_ = n - 1;
+    selected_row_ = 0;
 }
 
 void UiMenu::handle_action_adjust(int dir, bool fine, bool coarse) {
+    if (dir == 0) return;
+    UiTelemetrySnapshot snap = engine_.snapshot_for_ui();
+    RowList rows;
+    build_current_rows(snap.advanced_mode, static_cast<int>(tab_), basic_tab_,
+        static_cast<uint8_t>(submenu_), snap, static_cast<int>(capture_target_), rows);
+    if (selected_row_ < 0 || selected_row_ >= rows.size()) return;
+    const RowDef& r = rows[selected_row_];
+
+    if (r.kind == RowDef::Kind::Submenu) {
+        if (dir > 0) enter_submenu(static_cast<Submenu>(r.arg));
+        return;
+    }
+
     float mult = fine ? 0.25f : (coarse ? 3.0f : 1.0f);
-    int row = selected_row_;
-    const bool adv = engine_.advanced_mode();
-    const bool on_settings = adv ? (tab_ == Tab::Settings) : (basic_tab_ == 1);
 
-    if (on_settings) {
-        if (row == 0) {
-            handle_toggle_ui_mode();
-        } else if (row == 1) {
-            engine_.toggle_menu_pos();
-        } else if (row == 2) {
-            engine_.cycle_accent_color(dir);
-        } else if (row == 6) {
-            engine_.cycle_pad_menu_bind(dir);
-        } else if (row == 7) {
-            auto snap = engine_.snapshot_for_ui();
-            engine_.set_mini_hud(!snap.mini_hud);
-            engine_.save_config_to_ini(false);
-        } else if (row == 8) {
-            engine_.set_lock_controls(!engine_.lock_controls());
-            engine_.save_config_to_ini(false);
-        } else if (row == 9) {
-            auto snap = engine_.snapshot_for_ui();
-            engine_.set_debug_telemetry(!snap.debug_log_telemetry);
-            engine_.save_config_to_ini(false);
-        }
+    switch (r.id) {
+    case RowId::MasterEnabled:   engine_.toggle_enabled(false); return;
+    case RowId::ActiveProfile: {
+        int n = static_cast<int>(DriftProfile::Count);
+        int next = (static_cast<int>(snap.active_profile) + dir + n) % n;
+        engine_.set_profile(static_cast<DriftProfile>(next), false);
         return;
     }
-
-    if (!adv) { // BASIC QUICK DRIFT
-        switch (row) {
-            case 0: engine_.toggle_enabled(false); break;
-            case 1: {
-                auto snap = engine_.snapshot_for_ui();
-                int n = static_cast<int>(DriftProfile::Count);
-                int next = (static_cast<int>(snap.active_profile) + dir + n) % n;
-                engine_.set_profile(static_cast<DriftProfile>(next), false);
-                break;
-            }
-            case 2: engine_.edit_active_tuning([&](DriftTuning& t) { t.max_torque_mult    += dir * 0.10f * mult; }); break;
-            case 3: engine_.edit_active_tuning([&](DriftTuning& t) { t.drift_friction_min += dir * 0.02f * mult; }); break;
-            case 4: engine_.edit_active_tuning([&](DriftTuning& t) { t.kick_torque_bonus  += dir * 0.10f * mult; }); break;
-            case 5: {
-                auto snap = engine_.snapshot_for_ui();
-                engine_.set_mini_hud(!snap.mini_hud);
-                engine_.save_config_to_ini(false);
-                break;
-            }
-            case 8: handle_toggle_ui_mode(); break;
-            default: break;
-        }
+    case RowId::UiMode:          handle_toggle_ui_mode(); return;
+    case RowId::MenuPosition:    engine_.toggle_menu_pos(); return;
+    case RowId::AccentColor:     engine_.cycle_accent_color(dir); return;
+    case RowId::PadMenuBind:     engine_.cycle_pad_menu_bind(dir); return;
+    case RowId::MiniHud:
+        engine_.set_mini_hud(!snap.mini_hud);
+        engine_.save_config_to_ini(false);
         return;
-    }
-
-    if (tab_ == Tab::Profiles) {
-        if (row == 0) {
-            engine_.toggle_enabled(false);
-        } else if (row == 1) {
-            auto snap = engine_.snapshot_for_ui();
-            int n = static_cast<int>(DriftProfile::Count);
-            int next = (static_cast<int>(snap.active_profile) + dir + n) % n;
-            engine_.set_profile(static_cast<DriftProfile>(next), false);
-        }
+    case RowId::LockControls:
+        engine_.set_lock_controls(!engine_.lock_controls());
+        engine_.save_config_to_ini(false);
         return;
-    }
-
-    if (tab_ == Tab::Torque) {
-        engine_.edit_active_tuning([&](DriftTuning& t) {
-            switch (row) {
-                case 0: t.max_torque_mult         += dir * 0.10f * mult; break;
-                case 1: t.max_power_boost_pct     += dir * 2.0f  * mult; break;
-                case 2: t.min_angle_deg           += dir * 0.5f  * mult; break;
-                case 3: t.max_angle_deg           += dir * 2.0f  * mult; break;
-                case 4: t.angle_exponent          += dir * 0.05f * mult; break;
-                case 5: t.spinout_cutoff_deg      += dir * 2.0f  * mult; break;
-                case 6: t.speed_full_kmh          += dir * 5.0f  * mult; break;
-                case 7: t.speed_zero_kmh          += dir * 10.0f * mult; break;
-                case 8: t.min_speed_factor        += dir * 0.05f * mult; break;
-                case 9: t.auto_scale_by_top_speed = !t.auto_scale_by_top_speed; break;
-                default: break;
-            }
-        });
+    case RowId::DebugTelemetry:
+        engine_.set_debug_telemetry(!snap.debug_log_telemetry);
+        engine_.save_config_to_ini(false);
         return;
-    }
 
-    if (tab_ == Tab::Grip) {
-        engine_.edit_active_tuning([&](DriftTuning& t) {
-            switch (row) {
-                case 0:  t.drift_friction_min       += dir * 0.02f * mult; break;
-                case 1:  t.friction_start_angle_deg += dir * 1.0f  * mult; break;
-                case 2:  t.kick_torque_bonus        += dir * 0.10f * mult; break;
-                case 3:  t.kick_friction_dip        += dir * 0.02f * mult; break;
-                case 4:  t.kick_duration_s          += dir * 0.05f * mult; break;
-                case 5:  t.countersteer_bonus       += dir * 0.05f * mult; break;
-                case 6:  t.yaw_damping_strength     += dir * 0.05f * mult; break;
-                case 7:  t.yaw_damping_start_rps    += dir * 0.10f * mult; break;
-                case 8:  t.reduce_grip_angle_deg    += dir * 5.0f  * mult; break;
-                case 9:  t.require_all_wheels       = !t.require_all_wheels; break;
-                case 10: t.disable_on_handbrake     = !t.disable_on_handbrake; break;
-                case 11: t.affect_motorcycles       = !t.affect_motorcycles; break;
-                default: break;
-            }
-        });
+    case RowId::MaxTorque:          engine_.edit_active_tuning([&](DriftTuning& t) { t.max_torque_mult          += dir * 0.10f * mult; }); return;
+    case RowId::MaxPowerPct:        engine_.edit_active_tuning([&](DriftTuning& t) { t.max_power_boost_pct      += dir * 2.0f  * mult; }); return;
+    case RowId::AutoScaleTopSpeed:  engine_.edit_active_tuning([&](DriftTuning& t) { t.auto_scale_by_top_speed   = !t.auto_scale_by_top_speed; }); return;
+    case RowId::MinAngle:           engine_.edit_active_tuning([&](DriftTuning& t) { t.min_angle_deg            += dir * 0.5f  * mult; }); return;
+    case RowId::MaxAngle:           engine_.edit_active_tuning([&](DriftTuning& t) { t.max_angle_deg            += dir * 2.0f  * mult; }); return;
+    case RowId::AngleExponent:      engine_.edit_active_tuning([&](DriftTuning& t) { t.angle_exponent           += dir * 0.05f * mult; }); return;
+    case RowId::SpinoutCutoff:      engine_.edit_active_tuning([&](DriftTuning& t) { t.spinout_cutoff_deg       += dir * 2.0f  * mult; }); return;
+    case RowId::SpeedFull:          engine_.edit_active_tuning([&](DriftTuning& t) { t.speed_full_kmh           += dir * 5.0f  * mult; }); return;
+    case RowId::SpeedZero:          engine_.edit_active_tuning([&](DriftTuning& t) { t.speed_zero_kmh           += dir * 10.0f * mult; }); return;
+    case RowId::MinSpeedFactor:     engine_.edit_active_tuning([&](DriftTuning& t) { t.min_speed_factor         += dir * 0.05f * mult; }); return;
+
+    case RowId::DriftFrictionMin:   engine_.edit_active_tuning([&](DriftTuning& t) { t.drift_friction_min       += dir * 0.02f * mult; }); return;
+    case RowId::FrictionStartAngle: engine_.edit_active_tuning([&](DriftTuning& t) { t.friction_start_angle_deg += dir * 1.0f  * mult; }); return;
+    case RowId::ReduceGripAngle:    engine_.edit_active_tuning([&](DriftTuning& t) { t.reduce_grip_angle_deg    += dir * 5.0f  * mult; }); return;
+    case RowId::KickTorqueBonus:    engine_.edit_active_tuning([&](DriftTuning& t) { t.kick_torque_bonus        += dir * 0.10f * mult; }); return;
+    case RowId::KickFrictionDip:    engine_.edit_active_tuning([&](DriftTuning& t) { t.kick_friction_dip        += dir * 0.02f * mult; }); return;
+    case RowId::KickDuration:       engine_.edit_active_tuning([&](DriftTuning& t) { t.kick_duration_s          += dir * 0.05f * mult; }); return;
+    case RowId::CountersteerBonus:  engine_.edit_active_tuning([&](DriftTuning& t) { t.countersteer_bonus       += dir * 0.05f * mult; }); return;
+    case RowId::YawDampStrength:    engine_.edit_active_tuning([&](DriftTuning& t) { t.yaw_damping_strength     += dir * 0.05f * mult; }); return;
+    case RowId::YawDampStart:       engine_.edit_active_tuning([&](DriftTuning& t) { t.yaw_damping_start_rps    += dir * 0.10f * mult; }); return;
+    case RowId::RequireAllWheels:   engine_.edit_active_tuning([&](DriftTuning& t) { t.require_all_wheels        = !t.require_all_wheels; }); return;
+    case RowId::DisableOnHandbrake: engine_.edit_active_tuning([&](DriftTuning& t) { t.disable_on_handbrake      = !t.disable_on_handbrake; }); return;
+    case RowId::AffectMotorcycles:  engine_.edit_active_tuning([&](DriftTuning& t) { t.affect_motorcycles        = !t.affect_motorcycles; }); return;
+    default: return;
     }
 }
 
 void UiMenu::handle_action_accept() {
-    int row = selected_row_;
-    const bool adv = engine_.advanced_mode();
-    const bool on_settings = adv ? (tab_ == Tab::Settings) : (basic_tab_ == 1);
+    UiTelemetrySnapshot snap = engine_.snapshot_for_ui();
+    RowList rows;
+    build_current_rows(snap.advanced_mode, static_cast<int>(tab_), basic_tab_,
+        static_cast<uint8_t>(submenu_), snap, static_cast<int>(capture_target_), rows);
+    if (selected_row_ < 0 || selected_row_ >= rows.size()) return;
+    const RowDef& r = rows[selected_row_];
 
-    if (on_settings) {
-        switch (row) {
-            case 0: handle_toggle_ui_mode(); break;
-            case 1: engine_.toggle_menu_pos(); break;
-            case 2: engine_.cycle_accent_color(+1); break;
-            case 3: capture_target_ = CaptureTarget::Menu; break;
-            case 4: capture_target_ = CaptureTarget::Toggle; break;
-            case 5: capture_target_ = CaptureTarget::Reload; break;
-            case 6:
-                capture_target_    = CaptureTarget::PadMenu;
-                pad_capture_armed_ = false;
-                pad_capture_peak_  = 0;
-                break;
-            case 7: case 8: case 9:
-                handle_action_adjust(+1, false, false);
-                break;
-            case 10:
-                engine_.set_menu_key({ 0xDD, MOD_CTRL });
-                engine_.set_toggle_key({ 0xDD, MOD_CTRL | MOD_SHIFT });
-                engine_.set_reload_key({ 0xDD, MOD_CTRL | MOD_ALT });
-                engine_.set_pad_menu_bind({ static_cast<uint16_t>(PAD_RB | PAD_DOWN) });
-                engine_.push_toast("Reset binds to Ctrl+] / Shift / Alt & RB+Down", 2.6);
-                break;
-            case 11:
-                engine_.reload_config(true);
-                break;
-            default: break;
-        }
+    if (r.kind == RowDef::Kind::Submenu) {
+        enter_submenu(static_cast<Submenu>(r.arg));
         return;
     }
 
-    if (!adv) {
-        switch (row) {
-            case 0: engine_.toggle_enabled(false); break;
-            case 1: engine_.cycle_profile(false); break;
-            case 5: handle_action_adjust(+1, false, false); break;
-            case 6: engine_.save_vehicle_override(true); break;
-            case 7: engine_.save_config_to_ini(true); break;
-            case 8: handle_toggle_ui_mode(); break;
-            default: break;
-        }
-        return;
-    }
+    switch (r.id) {
+    case RowId::MasterEnabled:     engine_.toggle_enabled(false); break;
+    case RowId::ActiveProfile:     engine_.cycle_profile(false); break;
+    case RowId::PresetProfile:     engine_.set_profile(static_cast<DriftProfile>(r.arg), true); break;
+    case RowId::SaveCarOverride:   engine_.save_vehicle_override(true); break;
+    case RowId::ClearCarOverride:  engine_.clear_vehicle_override(true); break;
+    case RowId::SaveAllIni:        engine_.save_config_to_ini(true); break;
 
-    if (tab_ == Tab::Profiles) {
-        switch (row) {
-            case 0: engine_.toggle_enabled(false); break;
-            case 1: engine_.cycle_profile(false); break;
-            case 2: engine_.set_profile(DriftProfile::Balanced, true); break;
-            case 3: engine_.set_profile(DriftProfile::Street, true); break;
-            case 4: engine_.set_profile(DriftProfile::Drift, true); break;
-            case 5: engine_.set_profile(DriftProfile::Heavy, true); break;
-            case 6: engine_.set_profile(DriftProfile::Tight, true); break;
-            case 7: engine_.save_vehicle_override(true); break;
-            case 8: engine_.clear_vehicle_override(true); break;
-            case 9: engine_.save_config_to_ini(true); break;
-            default: break;
-        }
-        return;
-    }
-    if (tab_ == Tab::Torque && row == 9) {
-        engine_.edit_active_tuning([](DriftTuning& t) { t.auto_scale_by_top_speed = !t.auto_scale_by_top_speed; });
-    } else if (tab_ == Tab::Grip && (row >= 9 && row <= 11)) {
+    case RowId::AutoScaleTopSpeed:
+    case RowId::RequireAllWheels:
+    case RowId::DisableOnHandbrake:
+    case RowId::AffectMotorcycles:
+    case RowId::MiniHud:
+    case RowId::LockControls:
+    case RowId::DebugTelemetry:
         handle_action_adjust(+1, false, false);
+        break;
+
+    case RowId::UiMode:        handle_toggle_ui_mode(); break;
+    case RowId::MenuPosition:  engine_.toggle_menu_pos(); break;
+    case RowId::AccentColor:   engine_.cycle_accent_color(+1); break;
+    case RowId::MenuHotkey:    capture_target_ = CaptureTarget::Menu; break;
+    case RowId::ToggleHotkey:  capture_target_ = CaptureTarget::Toggle; break;
+    case RowId::ReloadHotkey:  capture_target_ = CaptureTarget::Reload; break;
+    case RowId::PadMenuBind:
+        capture_target_    = CaptureTarget::PadMenu;
+        pad_capture_armed_ = false;
+        pad_capture_peak_  = 0;
+        break;
+    case RowId::ResetAllBinds:
+        engine_.set_menu_key({ 0xDD, MOD_CTRL });
+        engine_.set_toggle_key({ 0xDD, MOD_CTRL | MOD_SHIFT });
+        engine_.set_reload_key({ 0xDD, MOD_CTRL | MOD_ALT });
+        engine_.set_pad_menu_bind({ static_cast<uint16_t>(PAD_RB | PAD_DOWN) });
+        engine_.push_toast("Reset binds to Ctrl+] / Shift / Alt & RB+Down", 2.6);
+        break;
+    case RowId::ReloadIni:
+        engine_.reload_config(true);
+        break;
+    default:
+        break;
     }
 }
 
 void UiMenu::handle_action_reset_item() {
+    UiTelemetrySnapshot snap = engine_.snapshot_for_ui();
+    RowList rows;
+    build_current_rows(snap.advanced_mode, static_cast<int>(tab_), basic_tab_,
+        static_cast<uint8_t>(submenu_), snap, static_cast<int>(capture_target_), rows);
+    if (selected_row_ < 0 || selected_row_ >= rows.size()) return;
+    const RowDef& r = rows[selected_row_];
+
     DriftTuning def{};
-    int row = selected_row_;
-    const bool adv = engine_.advanced_mode();
-    const bool on_settings = adv ? (tab_ == Tab::Settings) : (basic_tab_ == 1);
+    switch (r.id) {
+    case RowId::MenuPosition: engine_.set_menu_pos_right(false); return;
+    case RowId::MenuHotkey:   engine_.set_menu_key({ 0xDD, MOD_CTRL }); return;
+    case RowId::ToggleHotkey: engine_.set_toggle_key({ 0xDD, MOD_CTRL | MOD_SHIFT }); return;
+    case RowId::ReloadHotkey: engine_.set_reload_key({ 0xDD, MOD_CTRL | MOD_ALT }); return;
+    case RowId::PadMenuBind:  engine_.set_pad_menu_bind({ static_cast<uint16_t>(PAD_RB | PAD_DOWN) }); return;
 
-    if (on_settings) {
-        if (row == 1)      engine_.set_menu_pos_right(false);
-        else if (row == 3) engine_.set_menu_key({ 0xDD, MOD_CTRL });
-        else if (row == 4) engine_.set_toggle_key({ 0xDD, MOD_CTRL | MOD_SHIFT });
-        else if (row == 5) engine_.set_reload_key({ 0xDD, MOD_CTRL | MOD_ALT });
-        else if (row == 6) engine_.set_pad_menu_bind({ static_cast<uint16_t>(PAD_RB | PAD_DOWN) });
-        return;
+    case RowId::MaxTorque:          engine_.edit_active_tuning([&](DriftTuning& t) { t.max_torque_mult          = def.max_torque_mult; }); break;
+    case RowId::MaxPowerPct:        engine_.edit_active_tuning([&](DriftTuning& t) { t.max_power_boost_pct      = def.max_power_boost_pct; }); break;
+    case RowId::AutoScaleTopSpeed:  engine_.edit_active_tuning([&](DriftTuning& t) { t.auto_scale_by_top_speed  = def.auto_scale_by_top_speed; }); break;
+    case RowId::MinAngle:           engine_.edit_active_tuning([&](DriftTuning& t) { t.min_angle_deg            = def.min_angle_deg; }); break;
+    case RowId::MaxAngle:           engine_.edit_active_tuning([&](DriftTuning& t) { t.max_angle_deg            = def.max_angle_deg; }); break;
+    case RowId::AngleExponent:      engine_.edit_active_tuning([&](DriftTuning& t) { t.angle_exponent           = def.angle_exponent; }); break;
+    case RowId::SpinoutCutoff:      engine_.edit_active_tuning([&](DriftTuning& t) { t.spinout_cutoff_deg       = def.spinout_cutoff_deg; }); break;
+    case RowId::SpeedFull:          engine_.edit_active_tuning([&](DriftTuning& t) { t.speed_full_kmh           = def.speed_full_kmh; }); break;
+    case RowId::SpeedZero:          engine_.edit_active_tuning([&](DriftTuning& t) { t.speed_zero_kmh           = def.speed_zero_kmh; }); break;
+    case RowId::MinSpeedFactor:     engine_.edit_active_tuning([&](DriftTuning& t) { t.min_speed_factor         = def.min_speed_factor; }); break;
+    case RowId::DriftFrictionMin:   engine_.edit_active_tuning([&](DriftTuning& t) { t.drift_friction_min       = def.drift_friction_min; }); break;
+    case RowId::FrictionStartAngle: engine_.edit_active_tuning([&](DriftTuning& t) { t.friction_start_angle_deg = def.friction_start_angle_deg; }); break;
+    case RowId::ReduceGripAngle:    engine_.edit_active_tuning([&](DriftTuning& t) { t.reduce_grip_angle_deg    = def.reduce_grip_angle_deg; }); break;
+    case RowId::KickTorqueBonus:    engine_.edit_active_tuning([&](DriftTuning& t) { t.kick_torque_bonus        = def.kick_torque_bonus; }); break;
+    case RowId::KickFrictionDip:    engine_.edit_active_tuning([&](DriftTuning& t) { t.kick_friction_dip        = def.kick_friction_dip; }); break;
+    case RowId::KickDuration:       engine_.edit_active_tuning([&](DriftTuning& t) { t.kick_duration_s          = def.kick_duration_s; }); break;
+    case RowId::CountersteerBonus:  engine_.edit_active_tuning([&](DriftTuning& t) { t.countersteer_bonus       = def.countersteer_bonus; }); break;
+    case RowId::YawDampStrength:    engine_.edit_active_tuning([&](DriftTuning& t) { t.yaw_damping_strength     = def.yaw_damping_strength; }); break;
+    case RowId::YawDampStart:       engine_.edit_active_tuning([&](DriftTuning& t) { t.yaw_damping_start_rps    = def.yaw_damping_start_rps; }); break;
+    case RowId::RequireAllWheels:   engine_.edit_active_tuning([&](DriftTuning& t) { t.require_all_wheels       = def.require_all_wheels; }); break;
+    case RowId::DisableOnHandbrake: engine_.edit_active_tuning([&](DriftTuning& t) { t.disable_on_handbrake     = def.disable_on_handbrake; }); break;
+    case RowId::AffectMotorcycles:  engine_.edit_active_tuning([&](DriftTuning& t) { t.affect_motorcycles       = def.affect_motorcycles; }); break;
+    default: return;
     }
-    if (!adv) {
-        if (row == 2)      engine_.edit_active_tuning([&](DriftTuning& t) { t.max_torque_mult    = def.max_torque_mult; });
-        else if (row == 3) engine_.edit_active_tuning([&](DriftTuning& t) { t.drift_friction_min = def.drift_friction_min; });
-        else if (row == 4) engine_.edit_active_tuning([&](DriftTuning& t) { t.kick_torque_bonus  = def.kick_torque_bonus; });
-        return;
-    }
-
-    if (tab_ == Tab::Torque) {
-        engine_.edit_active_tuning([&](DriftTuning& t) {
-            switch (row) {
-                case 0: t.max_torque_mult         = def.max_torque_mult; break;
-                case 1: t.max_power_boost_pct     = def.max_power_boost_pct; break;
-                case 2: t.min_angle_deg           = def.min_angle_deg; break;
-                case 3: t.max_angle_deg           = def.max_angle_deg; break;
-                case 4: t.angle_exponent          = def.angle_exponent; break;
-                case 5: t.spinout_cutoff_deg      = def.spinout_cutoff_deg; break;
-                case 6: t.speed_full_kmh          = def.speed_full_kmh; break;
-                case 7: t.speed_zero_kmh          = def.speed_zero_kmh; break;
-                case 8: t.min_speed_factor        = def.min_speed_factor; break;
-                case 9: t.auto_scale_by_top_speed = def.auto_scale_by_top_speed; break;
-                default: break;
-            }
-        });
-    } else if (tab_ == Tab::Grip) {
-        engine_.edit_active_tuning([&](DriftTuning& t) {
-            switch (row) {
-                case 0:  t.drift_friction_min       = def.drift_friction_min; break;
-                case 1:  t.friction_start_angle_deg = def.friction_start_angle_deg; break;
-                case 2:  t.kick_torque_bonus        = def.kick_torque_bonus; break;
-                case 3:  t.kick_friction_dip        = def.kick_friction_dip; break;
-                case 4:  t.kick_duration_s          = def.kick_duration_s; break;
-                case 5:  t.countersteer_bonus       = def.countersteer_bonus; break;
-                case 6:  t.yaw_damping_strength     = def.yaw_damping_strength; break;
-                case 7:  t.yaw_damping_start_rps    = def.yaw_damping_start_rps; break;
-                case 8:  t.reduce_grip_angle_deg    = def.reduce_grip_angle_deg; break;
-                case 9:  t.require_all_wheels       = def.require_all_wheels; break;
-                case 10: t.disable_on_handbrake     = def.disable_on_handbrake; break;
-                case 11: t.affect_motorcycles       = def.affect_motorcycles; break;
-                default: break;
-            }
-        });
-    }
+    engine_.push_toast("Reset parameter to default", 1.4);
 }
 
 void UiMenu::on_key(uint32_t vk_code, int32_t down, uint32_t modifiers) {
@@ -697,10 +869,7 @@ void UiMenu::on_key(uint32_t vk_code, int32_t down, uint32_t modifiers) {
         if (vk_code == VK_RETURN || vk_code == VK_NUMPAD5 || vk_code == VK_SPACE) {
             handle_action_accept();
         } else if (vk_code == VK_BACK || vk_code == VK_ESCAPE || vk_code == VK_NUMPAD0) {
-            open_ = false;
-            open_atomic_.store(false, std::memory_order_relaxed);
-            engine_.set_ui_open_hint(false);
-            held_left_ = held_right_ = held_up_ = held_down_ = false;
+            handle_action_back();
         } else if (vk_code == 'Q' || (vk_code == VK_TAB && shift)) {
             handle_tab_delta(-1);
         } else if (vk_code == 'E' || (vk_code == VK_TAB && !shift)) {
@@ -714,153 +883,21 @@ void UiMenu::on_key(uint32_t vk_code, int32_t down, uint32_t modifiers) {
 }
 
 void UiMenu::pad_thread_main() {
-    void* xinput_fn = nullptr;
-    if (HMODULE mod = GetModuleHandleA("xinput1_4.dll")) {
-        xinput_fn = reinterpret_cast<void*>(GetProcAddress(mod, "vise_xinput_get_raw_state"));
-        if (!xinput_fn) xinput_fn = reinterpret_cast<void*>(GetProcAddress(mod, "XInputGetState"));
-    }
-    if (!xinput_fn) {
-        HMODULE mod = GetModuleHandleA("xinput9_1_0.dll");
-        if (!mod) mod = LoadLibraryA("xinput9_1_0.dll");
-        if (mod) xinput_fn = reinterpret_cast<void*>(GetProcAddress(mod, "XInputGetState"));
-    }
-
-    bool  sdl_tried = false;
-    void* sdl_was_init = nullptr;
-    void* sdl_lock_joysticks = nullptr;
-    void* sdl_unlock_joysticks = nullptr;
-    void* sdl_get_gamepads = nullptr;
-    void* sdl_get_from_id = nullptr;
-    void* sdl_gamepad_connected = nullptr;
-    void* sdl_get_button = nullptr;
-    void* sdl_get_axis = nullptr;
-    void* sdl_free = nullptr;
-
-    uint8_t connected_xinput_mask = 0x0Fu;
-    auto last_xinput_rescan = std::chrono::steady_clock::now() - std::chrono::seconds(10);
-    auto last_sdl_probe     = std::chrono::steady_clock::now() - std::chrono::seconds(10);
-    bool sdl_pad_present    = false;
+    pad_input::PadPoller poller(engine_.target_image_base());
+    poller.init();
 
     for (;;) {
-        auto now = std::chrono::steady_clock::now();
-        uint16_t cur = 0, stick_d = 0;
-        bool fine = false, coarse = false, any_pad = false;
+        const auto res = poller.poll();
+        pad_atomic_state_.store(res.pack(), std::memory_order_relaxed);
 
-        if (xinput_fn) {
-            auto fn = reinterpret_cast<FnXInputGetState>(xinput_fn);
-            bool rescan = (now - last_xinput_rescan) >= std::chrono::milliseconds(2500);
-            if (rescan) last_xinput_rescan = now;
-            for (uint32_t slot = 0; slot < 4; ++slot) {
-                uint8_t bit = static_cast<uint8_t>(1u << slot);
-                if (!(connected_xinput_mask & bit) && !rescan) continue;
-                RawXInputState st{};
-                if (fn(slot, &st) == 0) {
-                    connected_xinput_mask |= bit;
-                    any_pad = true;
-                    cur |= st.Gamepad.wButtons;
-                    if (st.Gamepad.bLeftTrigger  > 110) fine   = true;
-                    if (st.Gamepad.bRightTrigger > 110) coarse = true;
-                    if (st.Gamepad.sThumbLX < -19000) stick_d |= kPadLeft;
-                    if (st.Gamepad.sThumbLX >  19000) stick_d |= kPadRight;
-                    if (st.Gamepad.sThumbLY >  19000) stick_d |= kPadUp;
-                    if (st.Gamepad.sThumbLY < -19000) stick_d |= kPadDown;
-                } else {
-                    connected_xinput_mask &= static_cast<uint8_t>(~bit);
-                }
-            }
-        }
-
-        // Poll SDL3 (DualSense / DualShock / Switch Pro) alongside XInput so DualSense still
-        // works even when VODKA / Steam / a virtual XInput device occupies XInput slot 0.
-        if (!sdl_tried) {
-            if (HMODULE sdl = GetModuleHandleA("SDL3.dll")) {
-                sdl_tried             = true;
-                sdl_was_init          = reinterpret_cast<void*>(GetProcAddress(sdl, "SDL_WasInit"));
-                sdl_lock_joysticks    = reinterpret_cast<void*>(GetProcAddress(sdl, "SDL_LockJoysticks"));
-                sdl_unlock_joysticks  = reinterpret_cast<void*>(GetProcAddress(sdl, "SDL_UnlockJoysticks"));
-                sdl_get_gamepads      = reinterpret_cast<void*>(GetProcAddress(sdl, "SDL_GetGamepads"));
-                sdl_get_from_id       = reinterpret_cast<void*>(GetProcAddress(sdl, "SDL_GetGamepadFromID"));
-                sdl_gamepad_connected = reinterpret_cast<void*>(GetProcAddress(sdl, "SDL_GamepadConnected"));
-                sdl_get_button        = reinterpret_cast<void*>(GetProcAddress(sdl, "SDL_GetGamepadButton"));
-                sdl_get_axis          = reinterpret_cast<void*>(GetProcAddress(sdl, "SDL_GetGamepadAxis"));
-                sdl_free              = reinterpret_cast<void*>(GetProcAddress(sdl, "SDL_free"));
-            }
-        }
-
-        bool should_poll_sdl = sdl_pad_present || ((now - last_sdl_probe) >= std::chrono::milliseconds(1500));
-        if (should_poll_sdl && sdl_get_gamepads && sdl_get_from_id && sdl_get_button && sdl_get_axis && sdl_free) {
-            last_sdl_probe = now;
-            using FnWasInit     = uint32_t  (__cdecl*)(uint32_t);
-            using FnVoid        = void      (__cdecl*)();
-            using FnGetGamepads = uint32_t* (__cdecl*)(int*);
-            using FnGetFromId   = void*     (__cdecl*)(uint32_t);
-            using FnConnected   = uint8_t   (__cdecl*)(void*);
-            using FnGetButton   = uint8_t   (__cdecl*)(void*, int);
-            using FnGetAxis     = int16_t   (__cdecl*)(void*, int);
-            using FnFree        = void      (__cdecl*)(void*);
-
-            constexpr uint32_t kSdlInitGamepad = 0x00002000u;
-            bool sdl_ready = !sdl_was_init ||
-                ((reinterpret_cast<FnWasInit>(sdl_was_init)(kSdlInitGamepad) & kSdlInitGamepad) != 0);
-
-            bool found_sdl = false;
-            if (sdl_ready) {
-                int count = 0;
-                if (uint32_t* ids = reinterpret_cast<FnGetGamepads>(sdl_get_gamepads)(&count)) {
-                    if (count > 0) {
-                        if (sdl_lock_joysticks) reinterpret_cast<FnVoid>(sdl_lock_joysticks)();
-                        for (int i = 0; i < count; ++i) {
-                            void* gp = reinterpret_cast<FnGetFromId>(sdl_get_from_id)(ids[i]);
-                            if (!gp) continue;
-                            if (sdl_gamepad_connected && !reinterpret_cast<FnConnected>(sdl_gamepad_connected)(gp)) continue;
-                            found_sdl = any_pad = true;
-                            auto fn_btn  = reinterpret_cast<FnGetButton>(sdl_get_button);
-                            auto fn_axis = reinterpret_cast<FnGetAxis>(sdl_get_axis);
-                            if (fn_btn(gp, 0))  cur |= kPadA;
-                            if (fn_btn(gp, 1))  cur |= kPadB;
-                            if (fn_btn(gp, 2))  cur |= kPadX;
-                            if (fn_btn(gp, 3))  cur |= kPadY;
-                            if (fn_btn(gp, 4))  cur |= kPadBack;
-                            if (fn_btn(gp, 6))  cur |= kPadStart;
-                            if (fn_btn(gp, 7))  cur |= kPadL3;
-                            if (fn_btn(gp, 8))  cur |= kPadR3;
-                            if (fn_btn(gp, 9))  cur |= kPadLB;
-                            if (fn_btn(gp, 10)) cur |= kPadRB;
-                            if (fn_btn(gp, 11)) cur |= kPadUp;
-                            if (fn_btn(gp, 12)) cur |= kPadDown;
-                            if (fn_btn(gp, 13)) cur |= kPadLeft;
-                            if (fn_btn(gp, 14)) cur |= kPadRight;
-
-                            int16_t lx = fn_axis(gp, 0), ly = fn_axis(gp, 1);
-                            int16_t lt = fn_axis(gp, 4), rt = fn_axis(gp, 5);
-                            if (lt > 14000) fine   = true;
-                            if (rt > 14000) coarse = true;
-                            if (lx < -19000) stick_d |= kPadLeft;
-                            if (lx >  19000) stick_d |= kPadRight;
-                            if (ly < -19000) stick_d |= kPadUp;
-                            if (ly >  19000) stick_d |= kPadDown;
-                        }
-                        if (sdl_unlock_joysticks) reinterpret_cast<FnVoid>(sdl_unlock_joysticks)();
-                    }
-                    reinterpret_cast<FnFree>(sdl_free)(ids);
-                }
-            }
-            sdl_pad_present = found_sdl;
-        }
-
-        uint64_t packed = static_cast<uint64_t>(cur)
-                        | (static_cast<uint64_t>(stick_d) << 16)
-                        | (fine    ? (1ull << 32) : 0ull)
-                        | (coarse  ? (1ull << 33) : 0ull)
-                        | (any_pad ? (1ull << 34) : 0ull);
-        pad_atomic_state_.store(packed, std::memory_order_relaxed);
-
-        auto sleep_ms = open_atomic_.load(std::memory_order_relaxed) ? 16 : 36;
+        auto sleep_ms = open_atomic_.load(std::memory_order_relaxed) ? 16 : 30;
         std::unique_lock<std::mutex> lk(pad_stop_mtx_);
         if (pad_cv_.wait_for(lk, std::chrono::milliseconds(sleep_ms), [this] { return pad_stop_; })) {
             break;
         }
     }
+
+    poller.shutdown();
 }
 
 void UiMenu::process_gamepad_state(double dt_seconds, uint64_t packed) {
@@ -929,14 +966,7 @@ void UiMenu::process_gamepad_state(double dt_seconds, uint64_t packed) {
     prev_nav_dirs_ = nav_dirs;
 
     if (edge & kPadB) {
-        if (capture_target_ != CaptureTarget::None) {
-            capture_target_ = CaptureTarget::None;
-            wake_overlay();
-            return;
-        }
-        open_ = false;
-        open_atomic_.store(false, std::memory_order_relaxed);
-        engine_.set_ui_open_hint(false);
+        handle_action_back();
         wake_overlay();
         return;
     }
@@ -1022,16 +1052,18 @@ void UiMenu::render(const vise_draw_api_v1* d) {
         return;
     }
 
-    bool is_open_local = false;
-    Tab  tab_local = Tab::Profiles;
-    int  basic_tab_local = 0;
-    int  sel_local = 0;
-    int  cap_local = 0;
+    bool    is_open_local   = false;
+    Tab     tab_local       = Tab::Profiles;
+    int     basic_tab_local = 0;
+    uint8_t sub_local       = 0;
+    int     sel_local       = 0;
+    int     cap_local       = 0;
     if (open_fast) {
         std::lock_guard<std::mutex> lk(mtx_);
         is_open_local   = open_;
         tab_local       = tab_;
         basic_tab_local = basic_tab_;
+        sub_local       = static_cast<uint8_t>(submenu_);
         sel_local       = selected_row_;
         cap_local       = static_cast<int>(capture_target_);
     }
@@ -1042,7 +1074,7 @@ void UiMenu::render(const vise_draw_api_v1* d) {
     const float vh = d->viewport_height > 100.0f ? d->viewport_height : 1080.0f;
     const float sc = clampf(vh / 1080.0f, 0.85f, 1.85f);
 
-    // Carbon Black Theme Constants (mild transparency smoked glass + pure white text + custom accent)
+    // Carbon Black Theme Constants (matches VIStancer 1:1)
     constexpr float kCarbR = 0.038f, kCarbG = 0.041f, kCarbB = 0.050f;
     constexpr float kHeadR = 0.055f, kHeadG = 0.059f, kHeadB = 0.070f;
     constexpr float kDeepR = 0.026f, kDeepG = 0.029f, kDeepB = 0.036f;
@@ -1106,27 +1138,46 @@ void UiMenu::render(const vise_draw_api_v1* d) {
     const float hdr_h   = 58.0f * sc;
     const float tab_h   = 30.0f * sc;
     const float row_h   = 31.0f * sc;
+    const float sec_h   = 21.0f * sc;
     const float ftr_h   = 48.0f * sc;
     const int   max_vis = 12;
 
-    const bool adv_local = snap.advanced_mode;
+    const bool adv_local    = snap.advanced_mode;
+    const bool is_live_info = (adv_local && tab_local == Tab::LiveInfo);
+    const bool has_crumb    = (!is_live_info && sub_local != 0);
+    const float crumb_h     = has_crumb ? (24.0f * sc) : 0.0f;
+
     RowList rows;
-    if (adv_local) {
-        build_rows(static_cast<int>(tab_local), snap, cap_local, rows);
-    } else {
-        build_basic_rows(basic_tab_local, snap, cap_local, rows);
+    if (!is_live_info) {
+        build_current_rows(adv_local, static_cast<int>(tab_local), basic_tab_local, sub_local, snap, cap_local, rows);
     }
     int total_rows = rows.size();
 
+    if (!is_live_info && total_rows > 0) {
+        if (sel_local < 0 || sel_local >= total_rows || rows[sel_local].kind == RowDef::Kind::Header) {
+            sel_local = first_interactive_row(rows);
+        }
+    }
+
+    int scroll = 0;
+    int vis_rows = std::min(total_rows, max_vis);
+    if (total_rows > max_vis) {
+        scroll = std::max(0, std::min(sel_local - max_vis / 2, total_rows - max_vis));
+    }
+
     float body_h = 0.0f;
-    int vis_rows = 0;
-    if (adv_local && tab_local == Tab::LiveInfo) {
+    if (is_live_info) {
         body_h = 330.0f * sc;
     } else {
-        vis_rows = std::min(total_rows, max_vis);
-        body_h = (vis_rows * row_h) + 14.0f * sc;
+        float acc_h = 0.0f;
+        for (int vi = 0; vi < vis_rows; ++vi) {
+            int idx = scroll + vi;
+            if (idx >= total_rows) break;
+            acc_h += (rows[idx].kind == RowDef::Kind::Header) ? sec_h : row_h;
+        }
+        body_h = acc_h + 14.0f * sc;
     }
-    const float panel_h = hdr_h + tab_h + body_h + ftr_h;
+    const float panel_h = hdr_h + tab_h + crumb_h + body_h + ftr_h;
 
     // Main panel body (Carbon Black @ 85% mild transparency)
     d->draw_rect(d->ctx, panel_x, panel_y, panel_w, panel_h, kCarbR, kCarbG, kCarbB, 0.85f, 8.0f * sc);
@@ -1146,7 +1197,7 @@ void UiMenu::render(const vise_draw_api_v1* d) {
     if (d->draw_rect_outline) {
         d->draw_rect_outline(d->ctx, vpx, vpy, 36.0f * sc, 17.0f * sc, ac.r, ac.g, ac.b, 0.60f, 4.0f * sc, 1.0f * sc);
     }
-    draw_txt(d, vpx + 18.0f * sc, vpy + 1.5f * sc, "v2.5", 10.2f * sc, VISE_TEXT_WEIGHT_SEMIBOLD, 1.0f, 1.0f, 1.0f, 0.96f, VISE_TEXT_ALIGN_CENTER);
+    draw_txt(d, vpx + 18.0f * sc, vpy + 1.5f * sc, "v2.6", 10.2f * sc, VISE_TEXT_WEIGHT_SEMIBOLD, 1.0f, 1.0f, 1.0f, 0.96f, VISE_TEXT_ALIGN_CENTER);
 
     float mpx = vpx + 41.0f * sc;
     float mpw = adv_local ? 66.0f * sc : 46.0f * sc;
@@ -1215,9 +1266,21 @@ void UiMenu::render(const vise_draw_api_v1* d) {
         }
     }
 
-    const float body_y = tab_y + tab_h + 8.0f * sc;
+    // Subcategory breadcrumb bar (matches VIStancer 1:1)
+    if (has_crumb) {
+        const float cy = tab_y + tab_h;
+        d->draw_rect(d->ctx, panel_x, cy, panel_w, crumb_h, ac.r, ac.g, ac.b, 0.08f, 0.0f);
+        d->draw_rect(d->ctx, panel_x, cy, 3.0f * sc, crumb_h, ac.r, ac.g, ac.b, 0.92f, 0.0f);
+        d->draw_rect(d->ctx, panel_x, cy + crumb_h - 1.0f * sc, panel_w, 1.0f * sc, 1.0f, 1.0f, 1.0f, 0.08f, 0.0f);
+        char crumb_txt[96];
+        std::snprintf(crumb_txt, sizeof(crumb_txt), "<  %s", submenu_breadcrumb_name(sub_local));
+        draw_txt(d, panel_x + 14.0f * sc, cy + 5.0f * sc, crumb_txt, 10.6f * sc, VISE_TEXT_WEIGHT_SEMIBOLD, ac.r, ac.g, ac.b, 0.98f);
+        draw_txt(d, panel_x + panel_w - 14.0f * sc, cy + 5.5f * sc, "Back / B: Return", 9.8f * sc, VISE_TEXT_WEIGHT_REGULAR, 0.72f, 0.76f, 0.84f, 0.88f, VISE_TEXT_ALIGN_RIGHT);
+    }
 
-    if (adv_local && tab_local == Tab::LiveInfo) {
+    const float body_y = tab_y + tab_h + crumb_h + 7.0f * sc;
+
+    if (is_live_info) {
         auto draw_meter = [&](float y, const char* label, const char* val_str, float norm) {
             float rx = panel_x + 12.0f * sc;
             float rw = panel_w - 24.0f * sc;
@@ -1270,40 +1333,52 @@ void UiMenu::render(const vise_draw_api_v1* d) {
         const float cred_y = panel_y + panel_h - ftr_h - 62.0f * sc;
         d->draw_rect(d->ctx, panel_x + 12.0f * sc, cred_y, panel_w - 24.0f * sc, 54.0f * sc, 1.0f, 1.0f, 1.0f, 0.04f, 5.0f * sc);
         d->draw_rect(d->ctx, panel_x + 12.0f * sc, cred_y, 3.0f * sc, 54.0f * sc, ac.r, ac.g, ac.b, 0.96f, 1.5f * sc);
-        draw_txt(d, panel_x + 24.0f * sc, cred_y + 6.0f * sc, "VIInversePower v2.5.0  -  Created by Bepsi", 11.6f * sc, VISE_TEXT_WEIGHT_SEMIBOLD, 1.0f, 1.0f, 1.0f, 0.98f);
+        draw_txt(d, panel_x + 24.0f * sc, cred_y + 6.0f * sc, "VIInversePower v2.6.0  -  Created by Bepsi", 11.6f * sc, VISE_TEXT_WEIGHT_SEMIBOLD, 1.0f, 1.0f, 1.0f, 0.98f);
         draw_txt(d, panel_x + 24.0f * sc, cred_y + 22.5f * sc, "Independent GTA VI mod inspired by InversePower (Frame-Gen Safe).", 10.3f * sc, VISE_TEXT_WEIGHT_REGULAR, 0.78f, 0.82f, 0.88f, 0.92f);
         draw_txt(d, panel_x + 24.0f * sc, cred_y + 36.5f * sc, "Not affiliated with or endorsed by ikt or the original InversePower team.", 10.1f * sc, VISE_TEXT_WEIGHT_REGULAR, 0.78f, 0.82f, 0.88f, 0.92f);
     } else {
-        int scroll = 0;
-        if (total_rows > max_vis) {
-            scroll = std::max(0, std::min(sel_local - max_vis / 2, total_rows - max_vis));
-        }
-
         const char* active_desc = "";
+        float ry = body_y;
+        float rx = panel_x + 10.0f * sc;
+        float rw = panel_w - 20.0f * sc;
+        int   alt_idx = 0;
+
         for (int vi = 0; vi < vis_rows; ++vi) {
             int idx = scroll + vi;
             if (idx >= total_rows) break;
             const RowDef& r = rows[idx];
+
+            if (r.kind == RowDef::Kind::Header) {
+                draw_txt(d, rx + 10.0f * sc, ry + 4.5f * sc, r.label,
+                    9.8f * sc, VISE_TEXT_WEIGHT_SEMIBOLD, ac.r, ac.g, ac.b, 0.90f);
+                d->draw_rect(d->ctx, rx + 10.0f * sc, ry + sec_h - 2.5f * sc, rw - 20.0f * sc, 1.0f * sc, 1.0f, 1.0f, 1.0f, 0.08f, 0.0f);
+                ry += sec_h;
+                alt_idx = 0;
+                continue;
+            }
+
             bool selected = (idx == sel_local);
             if (selected) active_desc = r.desc;
-
-            float ry = body_y + vi * row_h;
-            float rx = panel_x + 10.0f * sc;
-            float rw = panel_w - 20.0f * sc;
 
             if (selected) {
                 d->draw_rect(d->ctx, rx, ry, rw, row_h - 3.0f * sc, ac.r, ac.g, ac.b, 0.15f, 5.0f * sc);
                 d->draw_rect(d->ctx, rx, ry + 3.0f * sc, 3.0f * sc, row_h - 9.0f * sc, ac.r, ac.g, ac.b, 0.98f, 1.5f * sc);
-            } else if ((vi % 2) == 1) {
+            } else if ((alt_idx % 2) == 1) {
                 d->draw_rect(d->ctx, rx, ry, rw, row_h - 3.0f * sc, 1.0f, 1.0f, 1.0f, 0.028f, 4.0f * sc);
             }
+            ++alt_idx;
 
             draw_txt(d, rx + 12.0f * sc, ry + 6.5f * sc, r.label,
                 selected ? 12.6f * sc : 12.2f * sc,
                 selected ? VISE_TEXT_WEIGHT_SEMIBOLD : VISE_TEXT_WEIGHT_REGULAR,
-                1.0f, 1.0f, 1.0f, selected ? 0.99f : 0.86f);
+                1.0f, 1.0f, 1.0f, selected ? 0.99f : 0.88f);
 
-            if (r.kind == RowDef::Kind::Slider) {
+            if (r.kind == RowDef::Kind::Submenu) {
+                draw_txt(d, rx + rw - 10.0f * sc, ry + 7.0f * sc, r.val_text, 11.4f * sc,
+                    selected ? VISE_TEXT_WEIGHT_SEMIBOLD : VISE_TEXT_WEIGHT_REGULAR,
+                    selected ? ac.r : 0.82f, selected ? ac.g : 0.86f, selected ? ac.b : 0.92f,
+                    selected ? 0.98f : 0.78f, VISE_TEXT_ALIGN_RIGHT);
+            } else if (r.kind == RowDef::Kind::Slider) {
                 float bar_w = 104.0f * sc;
                 float bar_h = 4.5f * sc;
                 float bar_x = rx + rw - bar_w - 94.0f * sc;
@@ -1347,8 +1422,7 @@ void UiMenu::render(const vise_draw_api_v1* d) {
                 draw_txt(d, bx + bw * 0.5f, by + 3.0f * sc, r.val_text, 10.8f * sc, VISE_TEXT_WEIGHT_SEMIBOLD,
                     1.0f, 1.0f, 1.0f, 0.98f, VISE_TEXT_ALIGN_CENTER);
             } else if (r.kind == RowDef::Kind::Cycle) {
-                const bool on_settings_view = adv_local ? (tab_local == Tab::Settings) : (basic_tab_local == 1);
-                if (on_settings_view && idx == 2) {
+                if (r.id == RowId::AccentColor) {
                     float sw = 11.0f * sc;
                     d->draw_rect(d->ctx, rx + rw - 142.0f * sc, ry + 9.0f * sc, sw, sw, ac.r, ac.g, ac.b, 0.98f, 3.0f * sc);
                 }
@@ -1365,12 +1439,14 @@ void UiMenu::render(const vise_draw_api_v1* d) {
                     is_active_tag ? ac.b : 1.0f,
                     (is_active_tag || selected) ? 0.98f : 0.66f, VISE_TEXT_ALIGN_RIGHT);
             }
+
+            ry += row_h;
         }
 
         if (total_rows > max_vis) {
             float track_x = panel_x + panel_w - 6.0f * sc;
             float track_y = body_y + 2.0f * sc;
-            float track_h = (vis_rows * row_h) - 6.0f * sc;
+            float track_h = body_h - 16.0f * sc;
             float thumb_h = std::max(24.0f * sc, track_h * (static_cast<float>(vis_rows) / static_cast<float>(total_rows)));
             float thumb_y = track_y + (track_h - thumb_h) * (static_cast<float>(scroll) / static_cast<float>(total_rows - vis_rows));
             d->draw_rect(d->ctx, track_x, track_y, 2.5f * sc, track_h, 1.0f, 1.0f, 1.0f, 0.10f, 1.5f * sc);
@@ -1387,9 +1463,15 @@ void UiMenu::render(const vise_draw_api_v1* d) {
             footer_msg,
             11.0f * sc, VISE_TEXT_WEIGHT_REGULAR, 0.94f, 0.96f, 1.0f, 0.94f);
         char hint_line[160];
-        std::snprintf(hint_line, sizeof(hint_line),
-            "Q/E Tabs  |  Arrows Edit  |  F/Y Mode  |  R Reset  |  %s / Esc Close",
-            format_hotkey(snap.menu_key).c_str());
+        if (has_crumb) {
+            std::snprintf(hint_line, sizeof(hint_line),
+                "Arrows Edit  |  R Reset  |  Back/B Return  |  %s Close",
+                format_hotkey(snap.menu_key).c_str());
+        } else {
+            std::snprintf(hint_line, sizeof(hint_line),
+                "Q/E Tabs  |  Enter/Right Open  |  F/Y Mode  |  %s Close",
+                format_hotkey(snap.menu_key).c_str());
+        }
         draw_txt(d, panel_x + 14.0f * sc, ftr_y + 26.0f * sc, hint_line, 10.2f * sc, VISE_TEXT_WEIGHT_REGULAR, 0.70f, 0.75f, 0.82f, 0.90f);
         return;
     }

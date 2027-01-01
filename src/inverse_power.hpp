@@ -128,6 +128,7 @@ public:
     void push_toast(const std::string& text, double duration_s = 2.4);
 
     // Lock-free fast-path readers for UI, overlay & tick threads
+    uint64_t      target_image_base() const noexcept   { return target_image_base_; }
     bool          has_active_toast() const noexcept    { return toast_active_.load(std::memory_order_relaxed); }
     bool          has_active_mini_hud() const noexcept { return mini_hud_visible_.load(std::memory_order_relaxed); }
     bool          lock_controls() const noexcept       { return lock_controls_atomic_.load(std::memory_order_relaxed); }
@@ -177,6 +178,7 @@ private:
     void     nat_set_reduce_grip(vise::NativeHandle veh, bool enabled);
 
     const vise_host_api_v1* host_ = nullptr;
+    uint64_t                target_image_base_ = 0;
     std::string             config_path_;
 
     mutable std::mutex mtx_;
